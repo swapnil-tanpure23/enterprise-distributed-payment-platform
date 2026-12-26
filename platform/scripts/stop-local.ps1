@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Stops what start-local.ps1 started. Data in .local\postgres and .local\kafka is kept.
+  Stops what start-local.ps1 started. Data in .local is kept.
 #>
 $ErrorActionPreference = 'Stop'
 $local = Join-Path (Resolve-Path "$PSScriptRoot\..\..").Path '.local'
@@ -31,6 +31,6 @@ foreach ($entry in $entries) {
 Remove-Item $pidFile
 
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in 15432, 19092, 19093, 8081, 8082, 9081, 9082, 9083 } |
+    Where-Object { $_.LocalPort -in 15432, 19092, 19093, 18080, 8081, 8082, 8083, 9081, 9082, 9083, 9084 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "Still listening on ports: $($busy -join ', ')" }

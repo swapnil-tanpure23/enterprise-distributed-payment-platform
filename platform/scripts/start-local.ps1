@@ -14,12 +14,13 @@ $logs = Join-Path $local 'logs'
 $pidFile = Join-Path $local 'processes.json'
 $databasePort = 15432
 $kafkaPort = 19092
+$providerPort = 18080
 
 if (Test-Path $pidFile) {
     throw 'Already started. Run platform\scripts\stop-local.ps1 first.'
 }
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), 8081, 8082, 9081, 9082, 9083 } |
+    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 9081, 9082, 9083, 9084 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "These ports are in use: $($busy -join ', ')" }
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -47,7 +48,8 @@ $secrets = New-Object psobject
 if (Test-Path $secretsFile) { $secrets = Get-Content $secretsFile -Raw | ConvertFrom-Json }
 $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
 foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'RISK_DB_PASSWORD',
-    'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD', 'PAYMENT_SERVICE_PASSWORD') {
+    'PROCESSOR_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD',
+    'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD') {
     if (-not $secrets.$name) {
         $bytes = New-Object byte[] 24
         $generator.GetBytes($bytes)
@@ -59,11 +61,11 @@ $secrets | ConvertTo-Json | Out-File $secretsFile -Encoding ascii
 
 $started = @()
 function Start-Jar([string]$name, [string]$jar, [int]$heapMb, [hashtable]$settings) {
-    # Each process receives only its own settings.
+    # Each process receives only its own settings. The JVM flags save memory, not time.
     foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
     try {
         $process = Start-Process $java -PassThru -WindowStyle Hidden `
-            -ArgumentList "-Xmx${heapMb}m", '-XX:+UseSerialGC', '-jar', "`"$(Join-Path $root $jar)`"" `
+            -ArgumentList "-Xmx${heapMb}m", '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-jar', "`"$(Join-Path $root $jar)`"" `
             -RedirectStandardOutput (Join-Path $logs "$name.log") `
             -RedirectStandardError (Join-Path $logs "$name.err.log")
     } finally {
@@ -102,12 +104,13 @@ function Test-Announced([string]$name) {
 }
 
 $database = Start-Jar 'local-db' 'platform\local-db\target\local-db.jar' 64 @{
-    LOCAL_DB_DATA_DIR    = Join-Path $local 'postgres'
-    LOCAL_DB_PORT        = "$databasePort"
-    LOCAL_DB_STOP_FILE   = Join-Path $local 'stop-db'
-    MERCHANT_DB_PASSWORD = $secrets.MERCHANT_DB_PASSWORD
-    PAYMENT_DB_PASSWORD  = $secrets.PAYMENT_DB_PASSWORD
-    RISK_DB_PASSWORD     = $secrets.RISK_DB_PASSWORD
+    LOCAL_DB_DATA_DIR     = Join-Path $local 'postgres'
+    LOCAL_DB_PORT         = "$databasePort"
+    LOCAL_DB_STOP_FILE    = Join-Path $local 'stop-db'
+    MERCHANT_DB_PASSWORD  = $secrets.MERCHANT_DB_PASSWORD
+    PAYMENT_DB_PASSWORD   = $secrets.PAYMENT_DB_PASSWORD
+    RISK_DB_PASSWORD      = $secrets.RISK_DB_PASSWORD
+    PROCESSOR_DB_PASSWORD = $secrets.PROCESSOR_DB_PASSWORD
 }
 $kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 192 @{
     LOCAL_KAFKA_DATA_DIR    = Join-Path $local 'kafka'
@@ -115,9 +118,16 @@ $kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 1
     LOCAL_KAFKA_STOP_FILE   = Join-Path $local 'stop-kafka'
     LOCAL_KAFKA_TOPICS_FILE = Join-Path $root 'contracts\events\topics.properties'
 }
+$provider = Start-Jar 'provider-simulator' 'platform\provider-simulator\target\provider-simulator-exec.jar' 48 @{
+    PROVIDER_SIMULATOR_PORT    = "$providerPort"
+    PROVIDER_SIMULATOR_JOURNAL = Join-Path $local 'provider-charges.jsonl'
+}
 Wait-Until 'local-db' $database { Test-Announced 'local-db' }
 Wait-Until 'local-kafka' $kafka { Test-Announced 'local-kafka' }
+Wait-Until 'provider-simulator' $provider { Test-Announced 'provider-simulator' }
 
+# stop-local.ps1 stops services hard, so the next start has to wait this long for the old ones.
+$sessionTimeout = '10000'
 $merchant = Start-Jar 'merchant-service' 'services\merchant-service\target\merchant-service.jar' 192 @{
     MERCHANT_DB_URL          = "jdbc:postgresql://localhost:$databasePort/merchant"
     MERCHANT_DB_USERNAME     = 'merchant'
@@ -133,16 +143,29 @@ $payment = Start-Jar 'payment-service' 'services\payment-service\target\payment-
     MERCHANT_SERVICE_URL     = 'http://localhost:8081'
     PAYMENT_SERVICE_PASSWORD = $secrets.PAYMENT_SERVICE_PASSWORD
     KAFKA_BOOTSTRAP_SERVERS  = "127.0.0.1:$kafkaPort"
+    KAFKA_SESSION_TIMEOUT_MS = $sessionTimeout
 }
 $risk = Start-Jar 'risk-service' 'services\risk-service\target\risk-service.jar' 160 @{
     RISK_DB_URL              = "jdbc:postgresql://localhost:$databasePort/risk"
     RISK_DB_USERNAME         = 'risk'
     RISK_DB_PASSWORD         = $secrets.RISK_DB_PASSWORD
     KAFKA_BOOTSTRAP_SERVERS  = "127.0.0.1:$kafkaPort"
-    # stop-local.ps1 stops services hard, so the next start has to wait this long for the old one.
-    KAFKA_SESSION_TIMEOUT_MS = '10000'
+    KAFKA_SESSION_TIMEOUT_MS = $sessionTimeout
+    RISK_ANALYST_PASSWORD    = $secrets.RISK_ANALYST_PASSWORD
+}
+$processor = Start-Jar 'processor-adapter' 'services\processor-adapter\target\processor-adapter.jar' 160 @{
+    PROCESSOR_DB_URL           = "jdbc:postgresql://localhost:$databasePort/processor"
+    PROCESSOR_DB_USERNAME      = 'processor'
+    PROCESSOR_DB_PASSWORD      = $secrets.PROCESSOR_DB_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS    = "127.0.0.1:$kafkaPort"
+    KAFKA_SESSION_TIMEOUT_MS   = $sessionTimeout
+    PROVIDER_URL               = "http://localhost:$providerPort"
+    # Give up within seconds instead of minutes, to make every outcome easy to watch.
+    OPERATIONS_MAX_SUBMISSIONS = '4'
+    OPERATIONS_MAX_LOOKUPS     = '4'
 }
 Wait-Until 'merchant-service' $merchant { Test-Ready 9081 }
 Wait-Until 'payment-service' $payment { Test-Ready 9082 }
 Wait-Until 'risk-service' $risk { Test-Ready 9083 }
-Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082'
+Wait-Until 'processor-adapter' $processor { Test-Ready 9084 }
+Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083'

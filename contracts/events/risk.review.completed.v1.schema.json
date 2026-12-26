@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "risk.review.completed",
+  "description": "A risk analyst decided on a payment held for review. Topic risk.events.v1, keyed by payment ID.",
+  "$ref": "event-envelope.v1.schema.json",
+  "properties": {
+    "eventType": {
+      "const": "risk.review.completed"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "aggregateType": {
+      "const": "RiskDecision"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "paymentId",
+        "decision"
+      ],
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "decision": {
+          "enum": [
+            "APPROVE",
+            "DECLINE"
+          ]
+        }
+      }
+    }
+  }
+}

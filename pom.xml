@@ -25,6 +25,8 @@
     <module>services/merchant-service</module>
     <module>services/payment-service</module>
     <module>services/risk-service</module>
+    <module>platform/provider-simulator</module>
+    <module>services/processor-adapter</module>
     <module>platform/local-db</module>
     <module>platform/local-kafka</module>
   </modules>
@@ -62,6 +64,12 @@
       <dependency>
         <groupId>com.example.payments</groupId>
         <artifactId>test-support</artifactId>
+        <version>${project.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.example.payments</groupId>
+        <artifactId>provider-simulator</artifactId>
         <version>${project.version}</version>
         <scope>test</scope>
       </dependency>

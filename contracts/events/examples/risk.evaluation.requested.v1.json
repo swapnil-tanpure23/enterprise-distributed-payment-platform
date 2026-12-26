@@ -1,0 +1,21 @@
+{
+  "eventId": "7fda7b91-0e8f-4c0a-b71b-6f9e30d6f111",
+  "eventType": "risk.evaluation.requested",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-24T12:00:43Z",
+  "producer": "payment-service",
+  "aggregateType": "Payment",
+  "aggregateId": "f91a8e00-7d16-4c93-a4f4-13ec5d13a202",
+  "aggregateVersion": 0,
+  "correlationId": "corr-123",
+  "causationId": null,
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "data": {
+    "paymentId": "f91a8e00-7d16-4c93-a4f4-13ec5d13a202",
+    "merchantId": "2e5c1f0a-93b7-4d0e-8a55-0d7c6f1b9e34",
+    "amountMinor": 12550,
+    "currency": "INR",
+    "paymentMethodToken": "tok_test_visa_approved",
+    "requestedAt": "2026-12-24T12:00:42Z"
+  }
+}

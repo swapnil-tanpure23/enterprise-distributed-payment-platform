@@ -17,9 +17,10 @@ Each has a default, so work can continue without an answer.
 | May a merchant reuse an order reference after a decline or cancellation? | No | Now |
 | Does each merchant use a single currency? | Yes | Now |
 | Which time zone defines the daily limit? | UTC | Now |
-| What state is a payment in while a risk analyst reviews it? The blueprint has none. `FAILED_REQUIRES_REVIEW` does not fit: it also covers unknown provider outcomes, where approving must not submit again. | Add `PENDING_REVIEW` | Phase 3 |
-| Is manual capture wanted? The blueprint has the field but no capture endpoint. | Automatic only | Phase 3 |
-| What are the risk thresholds? | Sample rules in seed data | Phase 3 |
+| Is the added state `PENDING_REVIEW` right for payments a risk analyst has to decide? The blueprint has none. | Yes, see ADR 0020 | Now |
+| Should a held payment expire if nobody decides? | No, it waits | Now |
+| Is manual capture wanted? The blueprint has the field but no capture endpoint. | Automatic only | Now |
+| What are the risk thresholds? | Samples: INR review from 50,000 and decline from 500,000. Per merchant in 5 minutes, review from 100 payments and decline from 500. Review from the 5th identical attempt in 10 minutes. | Before real use |
 | Are platform fees charged, and how much? | None | Phase 4 |
 | Does a refund change the payment's status? Section 3.1 says yes and 3.2 says no. | Keep `CAPTURED` and show refund totals separately | Phase 5 |
 | What is the layout of the settlement file? | A CSV we define | Phase 6 |
@@ -28,9 +29,9 @@ Each has a default, so work can continue without an answer.
 
 | Item | Suggestion |
 |---|---|
-| Identity provider for operators and merchant users | Keycloak, after Phase 3 |
+| Identity provider for operators and merchant users | Keycloak, as its own step |
 | API gateway and rate limiting | With Phase 7 |
-| Operations search, risk review, webhook and dead-letter replay APIs | With the phase that creates each need |
+| Operations search, webhook and dead-letter replay APIs | With the phase that creates each need |
 | Web user interface | None, API only |
 
 ## Needed for Phase 7

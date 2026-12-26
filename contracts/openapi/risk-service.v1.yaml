@@ -1,0 +1,159 @@
+openapi: 3.1.0
+info:
+  title: Risk Service API
+  version: 1.0.0
+  description: For risk analysts. Payments themselves are evaluated through events.
+servers:
+  - url: http://localhost:8083
+security:
+  - operator: []
+paths:
+  /api/v1/risk/reviews:
+    get:
+      operationId: listHeldPayments
+      summary: Payments waiting for an analyst, longest first
+      description: >
+        A payment the merchant cancelled meanwhile stays listed. Deciding on it has no effect.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Held payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeldPayments' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/risk/reviews/{paymentId}:
+    put:
+      operationId: decideReview
+      summary: Approve or decline a held payment
+      description: Final. Repeating the same decision returns the first one, and another conflicts.
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/PaymentId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewRequest' }
+      responses:
+        '200':
+          description: The recorded decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/risk/merchants/{merchantId}/level:
+    put:
+      operationId: setMerchantRiskLevel
+      summary: Set how far a merchant is trusted
+      description: HIGH sends the merchant's new payments to review and BLOCKED declines them.
+      parameters:
+        - name: merchantId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/MerchantId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LevelRequest' }
+      responses:
+        '204': { description: Recorded }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    operator: { type: http, scheme: basic }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    PaymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+    MerchantId: { type: string, pattern: '^mer_[0-9A-HJKMNP-TV-Z]{26}$' }
+    ReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, note]
+      properties:
+        decision: { type: string, enum: [APPROVE, DECLINE] }
+        note: { type: string, minLength: 1, maxLength: 500 }
+    Review:
+      type: object
+      additionalProperties: false
+      required: [paymentId, decision, reviewedBy, reviewedAt]
+      properties:
+        paymentId: { $ref: '#/components/schemas/PaymentId' }
+        decision: { type: string, enum: [APPROVE, DECLINE] }
+        reviewedBy: { type: string }
+        reviewedAt: { type: string, format: date-time }
+    LevelRequest:
+      type: object
+      additionalProperties: false
+      required: [level, note]
+      properties:
+        level: { type: string, enum: [NORMAL, HIGH, BLOCKED] }
+        note: { type: string, minLength: 1, maxLength: 500 }
+    HeldPayments:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - paymentId
+              - merchantId
+              - amount
+              - currency
+              - reasonCodes
+              - ruleSetVersion
+              - requestedAt
+              - heldAt
+            properties:
+              paymentId: { $ref: '#/components/schemas/PaymentId' }
+              merchantId: { $ref: '#/components/schemas/MerchantId' }
+              amount: { type: integer, format: int64, minimum: 1 }
+              currency: { type: string }
+              reasonCodes: { type: array, items: { type: string } }
+              ruleSetVersion: { type: string }
+              requestedAt: { type: string, format: date-time }
+              heldAt: { type: string, format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code:
+          type: string
+          description: >
+            Stable and machine-readable. Risk rules: REVIEW_NOT_FOUND, REVIEW_ALREADY_DECIDED,
+            MERCHANT_NOT_FOUND. General codes are the same as in the other services.
+        correlationId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }

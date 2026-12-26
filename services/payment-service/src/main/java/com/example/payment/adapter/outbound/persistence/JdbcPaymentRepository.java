@@ -33,8 +33,8 @@ class JdbcPaymentRepository implements PaymentRepository {
       SELECT p.*, (SELECT max(t.sequence) FROM payment_state_transitions t
                    WHERE t.payment_id = p.id) AS transition_count
       FROM payments p
-      WHERE p.merchant_id = :merchantId
       """;
+  private static final String SELECT_OWN = SELECT + " WHERE p.merchant_id = :merchantId";
 
   private final JdbcClient jdbc;
 
@@ -81,10 +81,13 @@ class JdbcPaymentRepository implements PaymentRepository {
         jdbc.sql(
                 """
                 UPDATE payments
-                SET status = :status, updated_at = :updatedAt, version = version + 1
+                SET status = :status, provider_reference = :providerReference,
+                    failure_code = :failureCode, updated_at = :updatedAt, version = version + 1
                 WHERE id = :id AND version = :version
                 """)
             .param("status", payment.status().name())
+            .param("providerReference", payment.providerReference())
+            .param("failureCode", payment.failureCode())
             .param("updatedAt", payment.updatedAt().atOffset(UTC))
             .param("id", payment.id())
             .param("version", payment.version())
@@ -98,17 +101,25 @@ class JdbcPaymentRepository implements PaymentRepository {
 
   @Override
   public Optional<Payment> find(UUID merchantId, UUID paymentId) {
-    return byId(SELECT + " AND p.id = :id", merchantId, paymentId);
+    return byId(SELECT_OWN + " AND p.id = :id", merchantId, paymentId);
   }
 
   @Override
   public Optional<Payment> findForUpdate(UUID merchantId, UUID paymentId) {
-    return byId(SELECT + " AND p.id = :id FOR UPDATE OF p", merchantId, paymentId);
+    return byId(SELECT_OWN + " AND p.id = :id FOR UPDATE OF p", merchantId, paymentId);
+  }
+
+  @Override
+  public Optional<Payment> findForUpdate(UUID paymentId) {
+    return jdbc.sql(SELECT + " WHERE p.id = :id FOR UPDATE OF p")
+        .param("id", paymentId)
+        .query(JdbcPaymentRepository::mapPayment)
+        .optional();
   }
 
   @Override
   public List<Payment> search(UUID merchantId, Filter filter, int limit) {
-    StringBuilder sql = new StringBuilder(SELECT);
+    StringBuilder sql = new StringBuilder(SELECT_OWN);
     Map<String, Object> params = new HashMap<>();
     params.put("merchantId", merchantId);
     params.put("limit", limit);
@@ -194,6 +205,8 @@ class JdbcPaymentRepository implements PaymentRepository {
     return Payment.restore(
         details,
         PaymentStatus.valueOf(rs.getString("status")),
+        rs.getString("provider_reference"),
+        rs.getString("failure_code"),
         rs.getLong("version"),
         rs.getInt("transition_count"),
         rs.getObject("updated_at", OffsetDateTime.class).toInstant());

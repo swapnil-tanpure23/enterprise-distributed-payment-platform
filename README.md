@@ -13,9 +13,8 @@ tokens only: no real cards, banks or money. The full specification is
 | 0 | Engineering foundation | Done |
 | 1 | Merchant and payment slice without Kafka | Done |
 | 2 | Kafka, outbox, inbox, DLQ | Done |
-| 3–8 | Risk decisions and provider, ledger, refunds, reconciliation, AWS, readiness | Not started |
-
-Accepted payments stop at `PENDING_RISK` until Phase 3 adds risk evaluation.
+| 3 | Risk decisions, provider adapter, payment saga | Done |
+| 4–8 | Ledger, refunds and webhooks, reconciliation, AWS, readiness | Not started |
 
 ## Requirements
 
@@ -46,14 +45,20 @@ integration tests against a real PostgreSQL and Kafka. Fix formatting with `.\mv
 ```
 
 The first start generates random passwords in `.local\secrets.json`, which Git ignores. Data is kept
-in `.local\postgres` and `.local\kafka`. The local database trusts connections from this machine without checking
-passwords, so it is for development only.
+in `.local`. The local database trusts connections from this machine without checking passwords, so it
+is for development only.
 
 | Service | API | Health and metrics |
 |---|---|---|
 | Merchant Service | http://localhost:8081 | http://localhost:9081/actuator |
 | Payment Service | http://localhost:8082 | http://localhost:9082/actuator |
-| Risk Service | none, driven by events | http://localhost:9083/actuator |
+| Risk Service | http://localhost:8083 | http://localhost:9083/actuator |
+| Processor Adapter | none, driven by events | http://localhost:9084/actuator |
+| Provider simulator | http://localhost:18080 | none |
+
+The payment method token decides how a payment ends. The
+[simulator README](platform/provider-simulator/README.md) lists the tokens, including a lost answer
+and a provider that is down.
 
 ## Layout
 
@@ -66,5 +71,5 @@ passwords, so it is for development only.
 | `libs/test-support` | Embedded PostgreSQL and Kafka, and OpenAPI checks for tests |
 | `contracts/openapi` | Published API contracts, checked by the tests |
 | `contracts/events` | Event schemas, examples and the topic list, checked at run time |
-| `platform/` | Local database, local Kafka and scripts |
+| `platform/` | Provider simulator, local database, local Kafka and scripts |
 | `docs/` | [Domain](docs/architecture/domain.md), [architecture](docs/architecture/overview.md), [decisions](docs/adr/README.md), [threat model](docs/threat-model/threat-model.md), [open questions](docs/open-questions.md) |

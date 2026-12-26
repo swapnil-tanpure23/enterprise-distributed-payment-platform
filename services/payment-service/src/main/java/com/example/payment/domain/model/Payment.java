@@ -33,6 +33,8 @@ public final class Payment {
   private final List<StateTransition> newTransitions = new ArrayList<>();
   private PaymentStatus status;
   private Instant updatedAt;
+  private String providerReference;
+  private String failureCode;
   private int transitionCount;
 
   private Payment(
@@ -56,12 +58,59 @@ public final class Payment {
 
   /** Rebuilds a stored payment. */
   public static Payment restore(
-      Details details, PaymentStatus status, long version, int transitionCount, Instant updatedAt) {
-    return new Payment(details, status, version, transitionCount, updatedAt);
+      Details details,
+      PaymentStatus status,
+      String providerReference,
+      String failureCode,
+      long version,
+      int transitionCount,
+      Instant updatedAt) {
+    Payment payment = new Payment(details, status, version, transitionCount, updatedAt);
+    payment.providerReference = providerReference;
+    payment.failureCode = failureCode;
+    return payment;
   }
 
   public void cancel(Instant now) {
     transitionTo(PaymentStatus.CANCELLED, "MERCHANT_REQUEST", now);
+  }
+
+  public void holdForReview(Instant now) {
+    transitionTo(PaymentStatus.PENDING_REVIEW, "RISK_REVIEW", now);
+  }
+
+  /** Crosses the provider boundary: from here on money may move. */
+  public void approveRisk(Instant now) {
+    transitionTo(PaymentStatus.PENDING_PROCESSOR, "RISK_APPROVED", now);
+  }
+
+  /** The code is all that merchants learn. The rules that fired stay in Risk Service. */
+  public void declineByRisk(Instant now) {
+    transitionTo(PaymentStatus.DECLINED, "RISK_DECLINED", now);
+    failureCode = "RISK_DECLINED";
+  }
+
+  public void providerOutcomeUnknown(Instant now) {
+    transitionTo(PaymentStatus.PROCESSING_UNKNOWN, "NO_PROVIDER_ANSWER", now);
+  }
+
+  public void capture(String reference, Instant now) {
+    transitionTo(PaymentStatus.CAPTURED, "PROVIDER_CAPTURED", now);
+    providerReference = reference;
+  }
+
+  public void declineByProvider(String reference, String code, Instant now) {
+    transitionTo(PaymentStatus.DECLINED, code, now);
+    providerReference = reference;
+    failureCode = code;
+  }
+
+  /** Nobody could find out whether the provider charged. Only an unknown outcome ends here. */
+  public void requireManualReview(Instant now) {
+    if (status == PaymentStatus.PENDING_PROCESSOR) {
+      providerOutcomeUnknown(now);
+    }
+    transitionTo(PaymentStatus.FAILED_REQUIRES_REVIEW, "OUTCOME_UNRESOLVED", now);
   }
 
   private void transitionTo(PaymentStatus next, String reasonCode, Instant now) {
@@ -99,6 +148,16 @@ public final class Payment {
 
   public Instant updatedAt() {
     return updatedAt;
+  }
+
+  /** Null until the provider has answered. */
+  public String providerReference() {
+    return providerReference;
+  }
+
+  /** Why the payment was declined, or null. */
+  public String failureCode() {
+    return failureCode;
   }
 
   /** Transitions made since this instance was created or loaded. */

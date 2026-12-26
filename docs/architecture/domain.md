@@ -15,7 +15,11 @@
 | Outbox | Table of events written with the state change they describe, then published. |
 | Inbox | Table of event IDs a consumer has already processed. |
 | Dead letter | Message set aside after its processing failed for good. |
-| Velocity | How many payments, and how much money, a merchant takes per minute. |
+| Velocity | How many payments a merchant makes within a short time. |
+| Saga | The steps that take a payment through risk and the provider, stored so they survive a restart. |
+| Provider operation | One charge at the provider. Its ID is also the provider's idempotency key. |
+| Rule set | A published, immutable version of all risk rules. |
+| Review | An analyst's final decision on a payment that the rules held back. |
 | Unknown outcome | The provider was asked and no answer arrived. Neither success nor failure. |
 
 ## Payment states
@@ -25,8 +29,12 @@ stateDiagram-v2
     [*] --> CREATED
     CREATED --> VALIDATING
     VALIDATING --> PENDING_RISK
+    PENDING_RISK --> PENDING_REVIEW
     PENDING_RISK --> PENDING_PROCESSOR
     PENDING_RISK --> DECLINED
+    PENDING_REVIEW --> PENDING_PROCESSOR
+    PENDING_REVIEW --> DECLINED
+    PENDING_REVIEW --> CANCELLED
     PENDING_PROCESSOR --> AUTHORIZED
     PENDING_PROCESSOR --> CAPTURED
     PENDING_PROCESSOR --> DECLINED
@@ -75,6 +83,14 @@ stateDiagram-v2
 | An event counts as published only after Kafka acknowledges it | `OutboxRelay` |
 | Events of one payment stay in order | The relay's claim query, and the payment ID as partition key |
 | A repeated event has no further effect | Primary key on `inbox_processed_events`, written with the effect |
+| A payment has one provider operation, however often it is requested | The saga keeps its ID. Unique operation ID and provider key in `provider_operations`. |
+| A charge that may have happened is never submitted blindly | `IN_FLIGHT` is saved before the call. Only a lookup that finds nothing allows another submission. |
+| Only the current worker records a result | Version check on `provider_operations` |
+| Cancelling and charging exclude each other | The payment row lock, held by cancellation and every saga step |
+| A payment has one risk decision | Primary key on `risk_decisions` |
+| Decisions, reviews, risk levels and published rules never change | Triggers |
+| A merchant cannot outrun the velocity rules | The count and the decision share a transaction, and the counter's row lock makes them take turns |
+| Declined money does not use up the daily limit | Released in the transaction that declines |
 | Privileged changes are always audited | Audit row in the same transaction, protected by a trigger |
 
-The provider, ledger and refund invariants arrive with their phases.
+The ledger and refund invariants arrive with their phases.

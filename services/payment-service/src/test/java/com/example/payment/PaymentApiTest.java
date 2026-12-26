@@ -49,6 +49,9 @@ class PaymentApiTest {
     // No broker listens here: accepting payments must not depend on Kafka.
     registry.add("KAFKA_BOOTSTRAP_SERVERS", () -> "localhost:1");
     registry.add("OUTBOX_POLL_INTERVAL", () -> "1h");
+    registry.add("SAGA_POLL_INTERVAL", () -> "1h");
+    // Its listener would take answers meant for SagaTest, which shares this Kafka.
+    registry.add("spring.kafka.listener.auto-startup", () -> "false");
     registry.add("PAYMENT_SERVICE_PASSWORD", () -> "test-only-password");
   }
 

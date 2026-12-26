@@ -11,8 +11,6 @@ import com.example.payment.domain.port.PaymentRepository;
 import com.example.platform.kernel.UuidV7;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -46,6 +44,7 @@ public class PaymentCommandService {
   private final IdempotencyStore idempotency;
   private final DailyUsage dailyUsage;
   private final PaymentEvents events;
+  private final PaymentSagaService saga;
   private final Clock clock;
 
   public PaymentCommandService(
@@ -53,11 +52,13 @@ public class PaymentCommandService {
       IdempotencyStore idempotency,
       DailyUsage dailyUsage,
       PaymentEvents events,
+      PaymentSagaService saga,
       Clock clock) {
     this.payments = payments;
     this.idempotency = idempotency;
     this.dailyUsage = dailyUsage;
     this.events = events;
+    this.saga = saga;
     this.clock = clock;
   }
 
@@ -103,9 +104,10 @@ public class PaymentCommandService {
     checkMerchantMayPay(merchant, command.money());
     payments.insert(payment);
     events.created(payment);
+    saga.start(payment);
     // Last, because it locks a row shared by all of the merchant's payments today.
     if (!dailyUsage.tryReserve(
-        merchant.id(), utcDay(now), command.money(), merchant.dailyLimitMinor())) {
+        merchant.id(), DailyUsage.dayOf(now), command.money(), merchant.dailyLimitMinor())) {
       throw new PaymentException(
           Reason.DAILY_LIMIT_EXCEEDED, "This payment would exceed the merchant's daily limit.");
     }
@@ -129,8 +131,9 @@ public class PaymentCommandService {
 
     payment.cancel(now);
     payments.update(payment);
+    saga.cancelled(payment);
     dailyUsage.release(
-        merchantId, utcDay(payment.details().createdAt()), payment.details().money());
+        merchantId, DailyUsage.dayOf(payment.details().createdAt()), payment.details().money());
     Entry entry = new Entry(merchantId, idempotencyKey, fingerprint, OK, PaymentView.of(payment));
     if (!idempotency.tryInsert(entry, now)) {
       // Claimed meanwhile by an operation on another payment.
@@ -175,10 +178,6 @@ public class PaymentCommandService {
     return new PaymentException(
         Reason.IDEMPOTENCY_KEY_REUSED,
         "This idempotency key was already used for a different request.");
-  }
-
-  private static LocalDate utcDay(Instant instant) {
-    return LocalDate.ofInstant(instant, ZoneOffset.UTC);
   }
 
   private Instant now() {

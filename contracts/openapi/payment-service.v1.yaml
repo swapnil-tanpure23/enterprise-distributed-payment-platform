@@ -150,6 +150,7 @@ components:
         - CREATED
         - VALIDATING
         - PENDING_RISK
+        - PENDING_REVIEW
         - PENDING_PROCESSOR
         - PROCESSING_UNKNOWN
         - AUTHORIZED
@@ -175,7 +176,7 @@ components:
           maximum: 1000000000000
           description: Minor units, for example paise for INR
         currency: { $ref: '#/components/schemas/CurrencyCode' }
-        paymentMethodToken: { type: string, pattern: '^tok_test_[a-z_]{1,100}$' }
+        paymentMethodToken: { type: string, pattern: '^tok_test_[a-z_]{1,100}$', description: See platform/provider-simulator for what each token does }
         captureMode: { type: string, enum: [AUTOMATIC] }
         description: { type: string, maxLength: 240 }
     Payment:
@@ -195,6 +196,12 @@ components:
         paymentId: { $ref: '#/components/schemas/PaymentId' }
         merchantReference: { type: string }
         status: { $ref: '#/components/schemas/PaymentStatus' }
+        failureCode:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{0,79}$'
+          description: >
+            Present on declined payments. RISK_DECLINED, PROVIDER_UNAVAILABLE, or the provider's
+            code such as INSUFFICIENT_FUNDS.
         amount: { type: integer, format: int64, minimum: 1 }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
         captureMode: { type: string, enum: [AUTOMATIC] }

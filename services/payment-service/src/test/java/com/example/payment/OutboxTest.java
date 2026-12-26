@@ -74,6 +74,9 @@ class OutboxTest {
     registry.add("PAYMENT_SERVICE_PASSWORD", () -> "test-only-password");
     registry.add("KAFKA_BOOTSTRAP_SERVERS", TestKafka::bootstrapServers);
     registry.add("OUTBOX_POLL_INTERVAL", () -> "1h");
+    registry.add("SAGA_POLL_INTERVAL", () -> "1h");
+    // Its listener would take answers meant for SagaTest, which shares this Kafka.
+    registry.add("spring.kafka.listener.auto-startup", () -> "false");
   }
 
   @BeforeEach
@@ -89,9 +92,9 @@ class OutboxTest {
     assertThat(create(merchant, "k1", 125).getStatus()).isEqualTo(202);
     assertThat(create(merchant, "k1", 125).getHeader("Idempotency-Replayed")).isEqualTo("true");
     String key = onlyKey();
-    assertThat(unpublished()).as("nothing is published within the request").isEqualTo(1);
+    assertThat(unpublished()).as("nothing is published within the request").isEqualTo(2);
 
-    assertThat(relay.publishBatch()).isEqualTo(1);
+    assertThat(relay.publishBatch()).as("the event and the risk request").isEqualTo(2);
 
     assertThat(unpublished()).isZero();
     var message = published(1, key).getFirst();
@@ -116,9 +119,10 @@ class OutboxTest {
     create(merchant, "k1", 100);
 
     // The daily limit is checked after the event is recorded, so this proves the rollback.
+    long before = unpublished();
     assertThat(create(merchant, "k2", 100).getStatus()).isEqualTo(422);
 
-    assertThat(unpublished()).isEqualTo(1);
+    assertThat(unpublished()).isEqualTo(before);
   }
 
   @Test
@@ -290,7 +294,9 @@ class OutboxTest {
   }
 
   private String onlyKey() {
-    return jdbc.sql("SELECT partition_key FROM outbox_events").query(String.class).single();
+    return jdbc.sql("SELECT DISTINCT partition_key FROM outbox_events")
+        .query(String.class)
+        .single();
   }
 
   private static List<ConsumerRecord<String, String>> published(int expected, String... keys) {

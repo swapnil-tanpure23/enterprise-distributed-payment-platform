@@ -8,7 +8,7 @@ Merchant servers and human operators authenticate differently. No blueprint phas
 
 ## Decision
 
-Merchants send `Authorization: ApiKey <prefix>.<secret>`. Payment Service has Merchant Service verify it and refuses requests when it cannot. Operators and services use HTTP Basic with seeded identities whose passwords come only from the environment.
+Merchants send `Authorization: ApiKey <prefix>.<secret>`. Payment Service has Merchant Service verify it and refuses requests when it cannot. Operators, risk analysts and services use HTTP Basic with seeded identities whose passwords come only from the environment.
 
 ## Consequences
 

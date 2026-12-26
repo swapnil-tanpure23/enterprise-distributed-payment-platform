@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: processor-adapter
+  datasource:
+    # No defaults for credentials: a service without configuration must not start.
+    url: ${PROCESSOR_DB_URL}
+    username: ${PROCESSOR_DB_USERNAME}
+    password: ${PROCESSOR_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      connection-timeout: 2000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        max.poll.interval.ms: 300000
+        # How long Kafka waits for a dead consumer before giving its partitions to another.
+        session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
+    listener:
+      # The offset is committed after each message, once its database transaction has committed.
+      ack-mode: record
+      observation-enabled: true
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 4000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+  task:
+    scheduling:
+      # A relay waiting for Kafka must not delay provider operations.
+      pool:
+        size: 2
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+# There is no API here, only health and metrics. The port is never routed publicly.
+server:
+  port: ${MANAGEMENT_PORT:9084}
+  shutdown: graceful
+
+management:
+  tracing:
+    propagation:
+      type: w3c
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+
+app:
+  outbox:
+    poll-interval: ${OUTBOX_POLL_INTERVAL:500ms}
+  provider:
+    base-url: ${PROVIDER_URL}
+    connect-timeout: 1s
+    read-timeout: ${PROVIDER_READ_TIMEOUT:3s}
+  operations:
+    poll-interval: ${OPERATIONS_POLL_INTERVAL:250ms}
+    concurrency: 8
+    lease: 30s
+    max-submissions: ${OPERATIONS_MAX_SUBMISSIONS:6}
+    max-lookups: ${OPERATIONS_MAX_LOOKUPS:10}
+    initial-backoff: ${OPERATIONS_INITIAL_BACKOFF:1s}
+    max-backoff: 60s

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "risk.evaluation.requested",
+  "description": "Asks Risk Service to decide on a payment. Sent again with a new event ID if the answer is late, and answered again. Topic risk.commands.v1, keyed by payment ID.",
+  "$ref": "event-envelope.v1.schema.json",
+  "properties": {
+    "eventType": {
+      "const": "risk.evaluation.requested"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "aggregateType": {
+      "const": "Payment"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "paymentId",
+        "merchantId",
+        "amountMinor",
+        "currency",
+        "paymentMethodToken",
+        "requestedAt"
+      ],
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "paymentMethodToken": {
+          "description": "Simulator token reference. Never card data.",
+          "type": "string",
+          "pattern": "^tok_test_[a-z_]{1,100}$"
+        },
+        "requestedAt": {
+          "description": "When the merchant asked for the payment. The same in every repeat.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

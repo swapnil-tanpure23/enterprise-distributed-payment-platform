@@ -6,7 +6,8 @@
 flowchart LR
     merchant([Merchant system]) -->|payments| platform[Payment platform]
     operator([Platform operators]) -->|merchants, limits, keys| platform
-    platform -.->|Phase 3| provider[Provider simulator]
+    analyst([Risk analysts]) -->|reviews, risk levels| platform
+    platform -->|charges| provider[Provider simulator]
     platform -.->|Phase 5| webhook[Merchant webhook endpoint]
 ```
 
@@ -21,10 +22,13 @@ flowchart TB
     payment -->|verify API key| merchant
     payment --> pdb[(Payment DB)]
     merchant --> mdb[(Merchant DB)]
-    payment -->|outbox relay| kafka{{Kafka}}
-    kafka -->|payment events| risk[Risk Service]
+    analyst([Risk analyst]) --> risk[Risk Service]
+    payment <-->|commands out, answers in| kafka{{Kafka}}
+    kafka <-->|evaluations| risk
     risk --> rdb[(Risk DB)]
-    kafka -.-> processor[Processor Adapter]
+    kafka <-->|provider operations| processor[Processor Adapter]
+    processor --> odb[(Processor DB)]
+    processor -->|HTTP| provider[Provider simulator]
     kafka -.-> ledger[Ledger Service]
     kafka -.-> notification[Notification Service]
     s3[(S3)] -.-> reconciliation[Reconciliation Service]
@@ -37,36 +41,75 @@ flowchart TB
    1. Claim the idempotency key. If it is taken, wait for its owner, then replay or conflict.
    2. Check merchant status, currency and per-transaction limit.
    3. Insert the payment and its first transitions.
-   4. Record a `payment.created` event in the outbox.
+   4. Start the saga, and record `payment.created` and the risk request in the outbox.
    5. Reserve the amount against the daily limit.
 3. The response is `202 Accepted`. Any failure in step 2 rolls everything back, including the claim
-   and the event.
+   and the events.
 
-## From payment to other services
+## The payment saga
+
+Payment Service orchestrates. Every arrow is a Kafka message sent through an outbox.
 
 ```mermaid
 sequenceDiagram
     participant P as Payment Service
-    participant D as Payment DB
-    participant R as Outbox relay
-    participant K as Kafka
-    participant V as Risk Service
-    participant E as Risk DB
-    P->>D: One transaction: payment and event
-    R->>D: Lease unpublished events
-    R->>K: Publish, keyed by payment ID
-    K-->>R: Acknowledge
-    R->>D: Mark published
-    K->>V: Deliver
-    V->>E: One transaction: inbox entry and velocity count
-    V->>K: Commit offset
+    participant R as Risk Service
+    participant A as Processor Adapter
+    participant X as Provider
+    P->>R: risk.evaluation.requested
+    R->>P: risk.evaluation.completed
+    opt Held for review
+        R->>P: risk.review.completed
+    end
+    P->>A: processor.operation.requested
+    A->>X: Charge, keyed by operation ID
+    opt No clear answer
+        A->>P: processor.operation.unknown
+        A->>X: Look the charge up
+    end
+    A->>P: processor.operation.completed
 ```
 
-- The relay runs inside Payment Service. Several replicas can run it safely.
-- An event waits while an earlier one for the same payment is unpublished, which preserves order.
-- The event carries the request's correlation ID and trace, so logs link across services.
-- Risk Service counts accepted payments per merchant and minute. Phase 3 rules will use the counts.
-- Only `payment.created` exists so far. Cancellation publishes nothing until a consumer needs it.
+- Each step is one transaction: note the event as handled, move the payment, update the saga and
+  store the next request. A restart at any point resumes from the database.
+- If no answer comes within 30 seconds, the saga asks again, ever less often, up to every 10 minutes.
+  It repeats the same payment ID or operation ID, and the receiver repeats its answer instead of
+  deciding or charging twice.
+- Held payments wait for a person, without a time limit.
+- An answer that comes too late is ignored. One that contradicts a settled payment, or names another
+  operation, is dead-lettered and changes nothing.
+- The merchant sees `RISK_DECLINED`, but not which rule caused it.
+- No service consumes `payment.created` yet. Phase 5 webhooks will.
+
+## Charging at most once
+
+`provider_operations` holds one row per charge. No transaction is open during a provider call.
+
+| Row status | Meaning | Next |
+|---|---|---|
+| `REQUESTED` | Certainly not executed | Save `IN_FLIGHT`, then submit |
+| `IN_FLIGHT` | Being submitted. If the worker dies, the charge may exist. | Once the lease ends: `UNKNOWN` |
+| `UNKNOWN` | May have been executed | Look it up. Submit again, with the same key, only if the provider does not know it. |
+| `CAPTURED`, `DECLINED` | The provider's verdict | None |
+| `FAILED` | Certainly not executed, and tries ran out | None |
+| `UNRESOLVED` | Lookups ran out | A person decides |
+
+Only a refused connection or the provider's documented "not executed" answer counts as certain.
+Timeouts, broken connections and any other answer are ambiguous. Each claim raises the row's
+version, so a worker that lost its lease cannot record a result.
+
+## Risk evaluation
+
+One transaction counts the payment, applies the active rule set and stores the decision with its
+inputs, reasons and rule version. Rules cover the amount, blocked test instruments, the merchant's
+risk level, payments per merchant in 5 minutes, and repeated attempts. The most severe one decides.
+Published rule sets are immutable, so a rule changes by migration, as a new version.
+
+## Publishing events
+
+- The relay runs inside each service. Several replicas can run it safely.
+- An event waits while an earlier one with the same key is unpublished, which preserves order.
+- Events carry the original request's correlation ID and trace, so logs link across services.
 
 ## What a consumer does with a failed message
 
@@ -88,6 +131,12 @@ offset, the event ID, an error category, and the first and last failure times.
 | The client never receives the response | Retrying with the same key returns the original response. |
 | The process dies mid-request | PostgreSQL rolls the transaction back. The client retries. |
 | Kafka is down | Payments are still accepted. Events wait in the outbox and are retried up to a minute apart. |
+| Risk Service or Processor Adapter is down | Payments wait. The requests are in Kafka and are handled after the restart. |
+| Payment Service is killed during a saga | After the restart it handles waiting answers and asks again for missing ones. |
+| The provider refuses or cannot be reached | 6 tries, then the payment is declined with `PROVIDER_UNAVAILABLE`. |
+| The provider executed the charge but the answer is lost | `PROCESSING_UNKNOWN`, then the result of the lookup. |
+| Processor Adapter dies during a provider call | Within 30 seconds of restarting it looks the charge up. |
+| The outcome cannot be found out | After 10 lookups: `FAILED_REQUIRES_REVIEW`. The amount keeps counting towards the daily limit. |
 | The relay dies after Kafka acknowledged | Its lease expires within 60 seconds and the event is published again. Consumers discard the repeat. |
 | A consumer dies after its database commit | The message is delivered again and the inbox discards it. |
 | A consumer is killed | Kafka notices after 45 seconds and gives its partitions to another. |
@@ -97,7 +146,10 @@ offset, the event ID, an error category, and the first and last failure times.
 - A revoked key or suspended merchant can keep working for up to 30 seconds.
 - All of a merchant's payments in a day update one usage row, which caps throughput per merchant.
   Phase 8 load tests will measure that cap.
-- There is no rate limiting or circuit breaker yet.
+- There is no rate limiting or circuit breaker yet. During a provider outage every payment uses up its
+  own tries.
+- `FAILED_REQUIRES_REVIEW` has no way out yet. Phase 6 reconciliation will provide one.
+- A payment cancelled during review stays in the analyst's list. Deciding on it has no effect.
 - Idempotency records, published outbox rows and inbox entries are never deleted yet. Inbox entries
   must outlive the longest possible replay. See ADR 0013.
 - There is no tool yet for replaying dead letters.

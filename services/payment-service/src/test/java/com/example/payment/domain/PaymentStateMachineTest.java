@@ -33,7 +33,9 @@ class PaymentStateMachineTest {
     return Stream.of(
         Arguments.of(CREATED, EnumSet.of(VALIDATING, CANCELLED)),
         Arguments.of(VALIDATING, EnumSet.of(PENDING_RISK, CANCELLED)),
-        Arguments.of(PENDING_RISK, EnumSet.of(PENDING_PROCESSOR, DECLINED, CANCELLED)),
+        Arguments.of(
+            PENDING_RISK, EnumSet.of(PENDING_REVIEW, PENDING_PROCESSOR, DECLINED, CANCELLED)),
+        Arguments.of(PENDING_REVIEW, EnumSet.of(PENDING_PROCESSOR, DECLINED, CANCELLED)),
         Arguments.of(
             PENDING_PROCESSOR, EnumSet.of(AUTHORIZED, CAPTURED, DECLINED, PROCESSING_UNKNOWN)),
         Arguments.of(
@@ -73,9 +75,9 @@ class PaymentStateMachineTest {
   }
 
   @ParameterizedTest
-  @EnumSource(names = {"CREATED", "VALIDATING", "PENDING_RISK"})
+  @EnumSource(names = {"CREATED", "VALIDATING", "PENDING_RISK", "PENDING_REVIEW"})
   void canBeCancelledBeforeTheProviderBoundary(PaymentStatus status) {
-    Payment payment = Payment.restore(details(), status, 3, 3, NOW);
+    Payment payment = Payment.restore(details(), status, null, null, 3, 3, NOW);
 
     payment.cancel(NOW.plusSeconds(1));
 
@@ -88,9 +90,9 @@ class PaymentStateMachineTest {
   @ParameterizedTest
   @EnumSource(
       mode = EnumSource.Mode.EXCLUDE,
-      names = {"CREATED", "VALIDATING", "PENDING_RISK"})
+      names = {"CREATED", "VALIDATING", "PENDING_RISK", "PENDING_REVIEW"})
   void cannotBeCancelledAfterwards(PaymentStatus status) {
-    Payment payment = Payment.restore(details(), status, 3, 3, NOW);
+    Payment payment = Payment.restore(details(), status, null, null, 3, 3, NOW);
 
     assertThatThrownBy(() -> payment.cancel(NOW))
         .isInstanceOfSatisfying(

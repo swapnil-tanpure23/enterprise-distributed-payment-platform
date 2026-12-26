@@ -8,8 +8,8 @@
 | [0004](0004-kafka-topics-and-partition-keys.md) | Kafka topics and partition keys | Accepted |
 | [0005](0005-json-schema-for-contracts.md) | JSON Schema for contracts | Accepted |
 | [0006](0006-polling-outbox-before-cdc.md) | Polling outbox before CDC | Accepted |
-| [0007](0007-saga-orchestration.md) | Saga orchestration | Accepted, implemented in Phase 3 |
-| [0008](0008-a-provider-timeout-is-an-unknown-outcome.md) | A provider timeout is an unknown outcome | Accepted, implemented in Phase 3 |
+| [0007](0007-saga-orchestration.md) | Saga orchestration | Accepted |
+| [0008](0008-a-provider-timeout-is-an-unknown-outcome.md) | A provider timeout is an unknown outcome | Accepted |
 | [0009](0009-immutable-ledger-with-a-rebuildable-balance.md) | Immutable ledger with a rebuildable balance | Accepted, implemented in Phase 4 |
 | [0010](0010-no-redis-yet.md) | No Redis yet | Accepted |
 | [0011](0011-api-keys-for-merchants-oidc-later-for-people.md) | API keys for merchants, OIDC later for people | Accepted, operator part is interim |
@@ -20,3 +20,5 @@
 | [0016](0016-embedded-postgresql-and-kafka-instead-of-docker.md) | Embedded PostgreSQL and Kafka instead of Docker | Accepted, please confirm |
 | [0017](0017-jdbcclient-instead-of-jpa.md) | JdbcClient instead of JPA | Accepted |
 | [0018](0018-spring-boot-3-5.md) | Spring Boot 3.5 | Accepted, please confirm |
+| [0019](0019-risk-counts-and-decides-in-one-transaction.md) | Risk counts and decides in one transaction | Accepted |
+| [0020](0020-a-separate-state-for-risk-review.md) | A separate state for risk review | Accepted, please confirm |

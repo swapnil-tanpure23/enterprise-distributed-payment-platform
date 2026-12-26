@@ -23,22 +23,31 @@ spring:
       # The offset is committed after each message, once its database transaction has committed.
       ack-mode: record
       observation-enabled: true
-    producer: # For dead letters.
+    producer:
       acks: all
       properties:
         enable.idempotence: true
         max.block.ms: 4000
         request.timeout.ms: 5000
         delivery.timeout.ms: 10000
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  task:
+    scheduling:
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
-# There is no API here, only health and metrics. The port is never routed publicly.
 server:
-  port: ${MANAGEMENT_PORT:9083}
+  port: ${SERVER_PORT:8083}
   shutdown: graceful
 
 management:
+  server:
+    port: ${MANAGEMENT_PORT:9083}
   tracing:
     propagation:
       type: w3c
@@ -58,3 +67,10 @@ logging:
   structured:
     format:
       console: ${LOG_FORMAT:ecs}
+
+app:
+  outbox:
+    poll-interval: ${OUTBOX_POLL_INTERVAL:500ms}
+  risk-analyst:
+    username: risk-analyst
+    password: ${RISK_ANALYST_PASSWORD}

@@ -4,16 +4,20 @@ import com.example.payment.domain.model.CaptureMode;
 import com.example.payment.domain.model.Payment;
 import com.example.payment.domain.model.PaymentStatus;
 import com.example.platform.kernel.CurrencyCode;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.UUID;
 
 /**
  * Payment as shown to merchants. Also stored in idempotency records, so only add optional fields.
+ * Absent fields are left out, so that an older instance can still read what a newer one stored.
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record PaymentView(
     UUID id,
     String merchantReference,
     PaymentStatus status,
+    String failureCode,
     long amount,
     CurrencyCode currency,
     CaptureMode captureMode,
@@ -27,6 +31,7 @@ public record PaymentView(
         d.id(),
         d.merchantReference(),
         payment.status(),
+        payment.failureCode(),
         d.money().amountMinor(),
         d.money().currency(),
         d.captureMode(),

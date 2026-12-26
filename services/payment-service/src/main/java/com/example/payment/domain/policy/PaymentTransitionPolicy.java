@@ -8,6 +8,7 @@ import static com.example.payment.domain.model.PaymentStatus.DECLINED;
 import static com.example.payment.domain.model.PaymentStatus.FAILED_REQUIRES_REVIEW;
 import static com.example.payment.domain.model.PaymentStatus.PARTIALLY_REFUNDED;
 import static com.example.payment.domain.model.PaymentStatus.PENDING_PROCESSOR;
+import static com.example.payment.domain.model.PaymentStatus.PENDING_REVIEW;
 import static com.example.payment.domain.model.PaymentStatus.PENDING_RISK;
 import static com.example.payment.domain.model.PaymentStatus.PROCESSING_UNKNOWN;
 import static com.example.payment.domain.model.PaymentStatus.REFUNDED;
@@ -32,7 +33,9 @@ public final class PaymentTransitionPolicy {
           Map.ofEntries(
               Map.entry(CREATED, Set.of(VALIDATING, CANCELLED)),
               Map.entry(VALIDATING, Set.of(PENDING_RISK, CANCELLED)),
-              Map.entry(PENDING_RISK, Set.of(PENDING_PROCESSOR, DECLINED, CANCELLED)),
+              Map.entry(
+                  PENDING_RISK, Set.of(PENDING_REVIEW, PENDING_PROCESSOR, DECLINED, CANCELLED)),
+              Map.entry(PENDING_REVIEW, Set.of(PENDING_PROCESSOR, DECLINED, CANCELLED)),
               Map.entry(
                   PENDING_PROCESSOR, Set.of(AUTHORIZED, CAPTURED, DECLINED, PROCESSING_UNKNOWN)),
               Map.entry(

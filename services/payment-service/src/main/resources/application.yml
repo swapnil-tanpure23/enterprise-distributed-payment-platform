@@ -11,6 +11,18 @@ spring:
       connection-timeout: 2000
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        max.poll.interval.ms: 300000
+        # How long Kafka waits for a dead consumer before giving its partitions to another.
+        session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
+    listener:
+      # The offset is committed after each message, once its database transaction has committed.
+      ack-mode: record
+      observation-enabled: true
     producer:
       acks: all
       properties:
@@ -21,6 +33,9 @@ spring:
         delivery.timeout.ms: 10000
   task:
     scheduling:
+      # A relay waiting for Kafka must not delay other scheduled work.
+      pool:
+        size: 2
       shutdown:
         await-termination: true
         await-termination-period: 20s
@@ -63,6 +78,10 @@ logging:
 app:
   outbox:
     poll-interval: ${OUTBOX_POLL_INTERVAL:500ms}
+  saga:
+    poll-interval: ${SAGA_POLL_INTERVAL:5s}
+    response-timeout: ${SAGA_RESPONSE_TIMEOUT:30s}
+    max-response-timeout: 10m
   merchant-directory:
     base-url: ${MERCHANT_SERVICE_URL}
     username: payment-service

@@ -11,10 +11,11 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class EventCodecTest {
 
-  private static final String EXAMPLE = example();
+  private static final String EXAMPLE = example("payment.created");
 
   private final EventCodec codec = new EventCodec();
 
@@ -24,6 +25,23 @@ class EventCodecTest {
 
     assertThat(codec.data(event, JsonNode.class).path("amountMinor").asLong()).isEqualTo(12_550);
     assertThat(codec.read(codec.write(event))).isEqualTo(event);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "risk.evaluation.requested",
+        "risk.evaluation.completed",
+        "risk.review.completed",
+        "processor.operation.requested",
+        "processor.operation.unknown",
+        "processor.operation.completed"
+      })
+  void everyPublishedExampleFollowsItsContract(String type) {
+    EventEnvelope event = codec.read(example(type));
+
+    assertThat(event.eventType()).isEqualTo(type);
+    assertThat(codec.data(event, JsonNode.class).has("paymentId")).isTrue();
   }
 
   @Test
@@ -91,10 +109,10 @@ class EventCodecTest {
     }
   }
 
-  private static String example() {
+  private static String example(String type) {
     try (var in =
         EventCodecTest.class.getResourceAsStream(
-            "/contracts/events/examples/payment.created.v1.json")) {
+            "/contracts/events/examples/" + type + ".v1.json")) {
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     } catch (IOException e) {
       throw new UncheckedIOException(e);

@@ -1,9 +1,9 @@
-# Threat model (Phases 1 and 2)
+# Threat model (Phases 1 to 3)
 
 Assets: payment records, merchant API keys, operator access, the audit log. No card data is held.
 
-Trust boundaries: internet to Payment Service, operators to Merchant Service, service to service,
-service to database, services to Kafka.
+Trust boundaries: internet to Payment Service, operators to Merchant Service, analysts to Risk
+Service, service to service, service to database, services to Kafka, Processor Adapter to provider.
 
 | Threat | Control today | Still open |
 |---|---|---|
@@ -18,7 +18,13 @@ service to database, services to Kafka.
 | API key guessing, or hash checks used to exhaust CPU | 256-bit secrets, format check, no hashing for unknown prefixes | Rate limiting |
 | Revoked key keeps working | 30-second cache limit | |
 | Internal endpoint called from outside | `SERVICE` role required | Network isolation in Phase 7 |
-| Personal or payment data spreads through events | Events carry IDs, amount and currency only | |
+| Personal or payment data spreads through events | Events carry IDs, amount and currency. Only the risk and charge requests add the payment method token, which is a reference and not card data. | Topic ACLs in Phase 7 |
+| A retry, crash or repeated message charges twice | One operation per payment, a provider idempotency key, and lookup before any resubmission | |
+| Forged risk approval or provider result | The operation ID must match the payment's | Kafka authentication and ACLs in Phase 7 |
+| Merchant probes the risk rules | Only `RISK_DECLINED` is shown | |
+| Merchant outruns the velocity rules with a burst | Counted in the transaction that decides | |
+| Analyst denies or rewrites a decision | Append-only rows with name, time and note | One shared `risk-analyst` login until OIDC |
+| Provider answer misread as "not executed" | Everything undocumented counts as unknown | |
 | Malformed or hostile event stops a consumer | Schema check, then dead-letter; values are never copied to logs or headers | |
 | Forged or replayed event | Inbox discards known event IDs | Kafka authentication and ACLs in Phase 7: anyone who can reach the broker can publish |
 | Traffic interception | None locally | TLS in Phase 7 |

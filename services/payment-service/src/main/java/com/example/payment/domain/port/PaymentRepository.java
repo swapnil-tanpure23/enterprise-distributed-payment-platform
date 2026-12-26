@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Every read takes the merchant, so no caller can forget tenant isolation. */
+/**
+ * Reads on behalf of a merchant take the merchant, so that no caller can forget tenant isolation.
+ */
 public interface PaymentRepository {
 
   /** Position after the last payment of a page. */
@@ -32,6 +34,9 @@ public interface PaymentRepository {
 
   /** Locks the payment until the current transaction ends. */
   Optional<Payment> findForUpdate(UUID merchantId, UUID paymentId);
+
+  /** For work the platform does itself, never for a merchant's request. Locks like the above. */
+  Optional<Payment> findForUpdate(UUID paymentId);
 
   /** Newest first. */
   List<Payment> search(UUID merchantId, Filter filter, int limit);
