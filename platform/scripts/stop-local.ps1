@@ -1,0 +1,36 @@
+<#
+.SYNOPSIS
+  Stops what start-local.ps1 started. Data in .local\postgres is kept.
+#>
+$ErrorActionPreference = 'Stop'
+$local = Join-Path (Resolve-Path "$PSScriptRoot\..\..").Path '.local'
+$pidFile = Join-Path $local 'processes.json'
+if (-not (Test-Path $pidFile)) { Write-Host 'Nothing to stop.'; return }
+
+$entries = @((Get-Content $pidFile -Raw | ConvertFrom-Json) | ForEach-Object { $_ })
+[array]::Reverse($entries)
+foreach ($entry in $entries) {
+    $process = Get-Process -Id $entry.id -ErrorAction SilentlyContinue
+    # A matching start time proves Windows has not reused the ID for another program.
+    $expected = ([datetime]$entry.startedAt).ToUniversalTime()
+    if (-not $process -or
+        [math]::Abs(($process.StartTime.ToUniversalTime() - $expected).TotalSeconds) -gt 1) {
+        Write-Host "$($entry.name) was not running"
+        continue
+    }
+    if ($entry.name -eq 'local-db') {
+        New-Item -ItemType File -Force (Join-Path $local 'stop-db') | Out-Null
+        if (-not $process.WaitForExit(20000)) { throw 'local-db did not stop within 20 seconds.' }
+    } else {
+        # A hard stop is safe: every state change is one database transaction.
+        Stop-Process -InputObject $process -Force
+        $process.WaitForExit()
+    }
+    Write-Host "$($entry.name) stopped"
+}
+Remove-Item $pidFile
+
+$busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+    Where-Object { $_.LocalPort -in 15432, 8081, 8082, 9081, 9082 } |
+    Select-Object -ExpandProperty LocalPort -Unique
+if ($busy) { throw "Still listening on ports: $($busy -join ', ')" }

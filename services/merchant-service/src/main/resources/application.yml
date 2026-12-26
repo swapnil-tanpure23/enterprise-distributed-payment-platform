@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: merchant-service
+  datasource:
+    # No defaults for credentials: a service without configuration must not start.
+    url: ${MERCHANT_DB_URL}
+    username: ${MERCHANT_DB_USERNAME}
+    password: ${MERCHANT_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      connection-timeout: 2000
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:9081}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+
+app:
+  identities:
+    - username: platform-admin
+      password: ${PLATFORM_ADMIN_PASSWORD}
+      role: PLATFORM_ADMIN
+    - username: ops-analyst
+      password: ${OPS_ANALYST_PASSWORD}
+      role: OPS_ANALYST
+    - username: payment-service
+      password: ${PAYMENT_SERVICE_PASSWORD}
+      role: SERVICE

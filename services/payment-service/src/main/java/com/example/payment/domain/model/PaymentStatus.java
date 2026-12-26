@@ -1,0 +1,16 @@
+package com.example.payment.domain.model;
+
+public enum PaymentStatus {
+  CREATED,
+  VALIDATING,
+  PENDING_RISK,
+  PENDING_PROCESSOR,
+  PROCESSING_UNKNOWN,
+  AUTHORIZED,
+  CAPTURED,
+  DECLINED,
+  CANCELLED,
+  FAILED_REQUIRES_REVIEW,
+  PARTIALLY_REFUNDED,
+  REFUNDED
+}

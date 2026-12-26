@@ -1,0 +1,289 @@
+openapi: 3.1.0
+info:
+  title: Merchant Service API
+  version: 1.0.0
+  description: >
+    Merchant registration, limits and API credentials. Paths under /internal are for other
+    services only and must never be routed from outside.
+servers:
+  - url: http://localhost:8081
+security:
+  - operator: []
+paths:
+  /api/v1/merchants:
+    post:
+      operationId: registerMerchant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterMerchantRequest' }
+      responses:
+        '201':
+          description: Registered and active
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      operationId: getMerchant
+      responses:
+        '200':
+          description: The merchant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}/status:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    put:
+      operationId: changeMerchantStatus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: '#/components/schemas/MerchantStatus' }
+      responses:
+        '200':
+          description: The updated merchant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}/limits:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    put:
+      operationId: changeMerchantLimits
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [perTransactionLimitMinor, dailyLimitMinor]
+              properties:
+                perTransactionLimitMinor: { type: integer, format: int64, minimum: 1 }
+                dailyLimitMinor: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: The updated merchant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}/credentials:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      operationId: listCredentials
+      responses:
+        '200':
+          description: Credentials without their secrets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CredentialList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: issueCredential
+      responses:
+        '201':
+          description: The API key, shown only in this response
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedCredential' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}/credentials/{credentialId}/rotate:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/CredentialId'
+    post:
+      operationId: rotateCredential
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gracePeriodSeconds]
+              properties:
+                gracePeriodSeconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 604800
+                  description: How long the old key keeps working. 0 revokes it at once.
+      responses:
+        '201':
+          description: The replacement API key, shown only in this response
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedCredential' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/merchants/{merchantId}/credentials/{credentialId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/CredentialId'
+    delete:
+      operationId: revokeCredential
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/credentials/verify:
+    post:
+      operationId: verifyCredential
+      summary: Service-to-service check of a merchant API key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiKey]
+              properties:
+                apiKey: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: The answer, whether or not the key is valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifyResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    operator:
+      type: http
+      scheme: basic
+      description: Seeded identities, until an OIDC provider is introduced
+  parameters:
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/MerchantId' }
+    CredentialId:
+      name: credentialId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CredentialId' }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    MerchantId: { type: string, pattern: '^mer_[0-9A-HJKMNP-TV-Z]{26}$' }
+    CredentialId: { type: string, pattern: '^crd_[0-9A-HJKMNP-TV-Z]{26}$' }
+    CurrencyCode: { type: string, enum: [INR, USD, EUR, GBP, JPY] }
+    MerchantStatus: { type: string, enum: [ACTIVE, SUSPENDED] }
+    RegisterMerchantRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - externalReference
+        - legalName
+        - displayName
+        - defaultCurrency
+        - perTransactionLimitMinor
+        - dailyLimitMinor
+      properties:
+        externalReference: { type: string, pattern: '^[A-Za-z0-9._-]{1,120}$' }
+        legalName: { type: string, maxLength: 200 }
+        displayName: { type: string, maxLength: 160 }
+        defaultCurrency: { $ref: '#/components/schemas/CurrencyCode' }
+        perTransactionLimitMinor: { type: integer, format: int64, minimum: 1 }
+        dailyLimitMinor: { type: integer, format: int64, minimum: 1 }
+    Merchant:
+      type: object
+      additionalProperties: false
+      required:
+        - merchantId
+        - externalReference
+        - legalName
+        - displayName
+        - status
+        - defaultCurrency
+        - perTransactionLimitMinor
+        - dailyLimitMinor
+        - createdAt
+        - updatedAt
+      properties:
+        merchantId: { $ref: '#/components/schemas/MerchantId' }
+        externalReference: { type: string }
+        legalName: { type: string }
+        displayName: { type: string }
+        status: { $ref: '#/components/schemas/MerchantStatus' }
+        defaultCurrency: { $ref: '#/components/schemas/CurrencyCode' }
+        perTransactionLimitMinor: { type: integer, format: int64 }
+        dailyLimitMinor: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CredentialList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [credentialId, prefix, createdAt]
+            properties:
+              credentialId: { $ref: '#/components/schemas/CredentialId' }
+              prefix: { type: string }
+              createdAt: { type: string, format: date-time }
+              expiresAt: { type: string, format: date-time }
+              revokedAt: { type: string, format: date-time }
+    IssuedCredential:
+      type: object
+      additionalProperties: false
+      required: [credentialId, apiKey, createdAt]
+      properties:
+        credentialId: { $ref: '#/components/schemas/CredentialId' }
+        apiKey: { type: string, pattern: '^ppk_[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$' }
+        createdAt: { type: string, format: date-time }
+    VerifyResponse:
+      type: object
+      additionalProperties: false
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        merchant:
+          type: object
+          description: Present when valid
+          additionalProperties: false
+          required: [id, status, currency, perTransactionLimitMinor, dailyLimitMinor]
+          properties:
+            id: { type: string, format: uuid }
+            status: { $ref: '#/components/schemas/MerchantStatus' }
+            currency: { $ref: '#/components/schemas/CurrencyCode' }
+            perTransactionLimitMinor: { type: integer, format: int64 }
+            dailyLimitMinor: { type: integer, format: int64 }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code: { type: string }
+        correlationId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }

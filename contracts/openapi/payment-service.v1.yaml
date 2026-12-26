@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: Payment Service API
+  version: 1.0.0
+  description: >
+    Accepts payment intents for asynchronous processing. Educational system: only simulator
+    tokens are accepted and no real money moves.
+servers:
+  - url: http://localhost:8082
+security:
+  - merchantApiKey: []
+paths:
+  /api/v1/payments:
+    post:
+      operationId: createPayment
+      summary: Accept a payment for asynchronous processing
+      description: >
+        Accepted at most once per idempotency key. Repeating an identical request returns the
+        original response with Idempotency-Replayed set to true. A rejected request does not use
+        up its key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePaymentRequest' }
+      responses:
+        '202':
+          description: Accepted, not necessarily captured
+          headers:
+            Idempotency-Replayed: { $ref: '#/components/headers/IdempotencyReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listPayments
+      summary: List the merchant's payments, newest first
+      parameters:
+        - { name: merchantReference, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/PaymentStatus' } }
+        - name: createdFrom
+          in: query
+          description: Inclusive
+          schema: { type: string, format: date-time }
+        - name: createdTo
+          in: query
+          description: Exclusive
+          schema: { type: string, format: date-time }
+        - { name: cursor, in: query, schema: { type: string } }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: One page of payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}:
+    get:
+      operationId: getPayment
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/transitions:
+    get:
+      operationId: listPaymentTransitions
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: State changes, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransitionList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/cancel:
+    post:
+      operationId: cancelPayment
+      summary: Cancel a payment that has not reached the provider
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The cancelled payment
+          headers:
+            Idempotency-Replayed: { $ref: '#/components/headers/IdempotencyReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    merchantApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'ApiKey <prefix>.<secret>'
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9._:-]{1,160}$' }
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,100}$' }
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/PaymentId' }
+  headers:
+    IdempotencyReplayed:
+      schema: { type: boolean }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    PaymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+    CurrencyCode: { type: string, enum: [INR, USD, EUR, GBP, JPY] }
+    PaymentStatus:
+      type: string
+      enum:
+        - CREATED
+        - VALIDATING
+        - PENDING_RISK
+        - PENDING_PROCESSOR
+        - PROCESSING_UNKNOWN
+        - AUTHORIZED
+        - CAPTURED
+        - DECLINED
+        - CANCELLED
+        - FAILED_REQUIRES_REVIEW
+        - PARTIALLY_REFUNDED
+        - REFUNDED
+    CreatePaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [merchantReference, amount, currency, paymentMethodToken, captureMode]
+      properties:
+        merchantReference:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{1,120}$'
+          description: Unique per merchant
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: Minor units, for example paise for INR
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        paymentMethodToken: { type: string, pattern: '^tok_test_[a-z_]{1,100}$' }
+        captureMode: { type: string, enum: [AUTOMATIC] }
+        description: { type: string, maxLength: 240 }
+    Payment:
+      type: object
+      additionalProperties: false
+      required:
+        - paymentId
+        - merchantReference
+        - status
+        - amount
+        - currency
+        - captureMode
+        - createdAt
+        - updatedAt
+        - statusUrl
+      properties:
+        paymentId: { $ref: '#/components/schemas/PaymentId' }
+        merchantReference: { type: string }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        amount: { type: integer, format: int64, minimum: 1 }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        captureMode: { type: string, enum: [AUTOMATIC] }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        statusUrl: { type: string }
+    PaymentPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        nextCursor: { type: string, description: Absent on the last page }
+    TransitionList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [to, occurredAt]
+            properties:
+              from: { $ref: '#/components/schemas/PaymentStatus' }
+              to: { $ref: '#/components/schemas/PaymentStatus' }
+              reasonCode: { type: string }
+              occurredAt: { type: string, format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code:
+          type: string
+          description: >
+            Stable and machine-readable. Payment rules: IDEMPOTENCY_KEY_REUSED, PAYMENT_NOT_FOUND,
+            INVALID_STATE_TRANSITION, DUPLICATE_MERCHANT_REFERENCE, MERCHANT_SUSPENDED,
+            CURRENCY_NOT_SUPPORTED, TRANSACTION_LIMIT_EXCEEDED, DAILY_LIMIT_EXCEEDED,
+            CONCURRENT_MODIFICATION. General: VALIDATION_FAILED, MALFORMED_REQUEST,
+            UNAUTHENTICATED, ACCESS_DENIED, REQUEST_TOO_LARGE,
+            DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR.
+        correlationId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
