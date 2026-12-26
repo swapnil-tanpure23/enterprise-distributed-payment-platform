@@ -9,6 +9,21 @@ spring:
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
       connection-timeout: 2000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        # Together these stay below app.outbox.ack-timeout, so the relay always learns the outcome.
+        max.block.ms: 4000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+  task:
+    scheduling:
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
   jackson:
     deserialization:
       fail-on-unknown-properties: true
@@ -23,6 +38,9 @@ server:
   shutdown: graceful
 
 management:
+  tracing:
+    propagation:
+      type: w3c
   server:
     port: ${MANAGEMENT_PORT:9082}
   endpoints:
@@ -43,6 +61,8 @@ logging:
       console: ${LOG_FORMAT:ecs}
 
 app:
+  outbox:
+    poll-interval: ${OUTBOX_POLL_INTERVAL:500ms}
   merchant-directory:
     base-url: ${MERCHANT_SERVICE_URL}
     username: payment-service

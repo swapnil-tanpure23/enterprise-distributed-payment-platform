@@ -3,8 +3,8 @@ package com.example.merchant.adapter.outbound.persistence;
 import static java.time.ZoneOffset.UTC;
 
 import com.example.merchant.domain.port.AuditLog;
+import com.example.platform.kernel.CorrelationId;
 import com.example.platform.kernel.UuidV7;
-import com.example.platform.web.CorrelationId;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;

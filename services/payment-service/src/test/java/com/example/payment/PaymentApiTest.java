@@ -46,6 +46,9 @@ class PaymentApiTest {
   static void configure(DynamicPropertyRegistry registry) {
     TestDatabase.register(registry, "payment_test");
     registry.add("MERCHANT_SERVICE_URL", MERCHANTS::baseUrl);
+    // No broker listens here: accepting payments must not depend on Kafka.
+    registry.add("KAFKA_BOOTSTRAP_SERVERS", () -> "localhost:1");
+    registry.add("OUTBOX_POLL_INTERVAL", () -> "1h");
     registry.add("PAYMENT_SERVICE_PASSWORD", () -> "test-only-password");
   }
 

@@ -2,12 +2,13 @@
 
 Each has a default, so work can continue without an answer.
 
-## Needed before Phase 2
+## Platform
 
 | Question | Default |
 |---|---|
 | Move to a supported Spring Boot 4.x now? Free support for 3.x has ended. | Stay on 3.5.16 |
-| Will Docker be installed? The machine has about 7 GB of memory. | Embedded PostgreSQL and Kafka |
+| Will Docker be installed? The machine has about 7 GB of memory. | Embedded PostgreSQL and Kafka, as used now |
+| How long are published events and inbox entries kept? | 7 days for events, 30 for the inbox |
 
 ## Product rules
 
@@ -29,7 +30,7 @@ Each has a default, so work can continue without an answer.
 |---|---|
 | Identity provider for operators and merchant users | Keycloak, after Phase 3 |
 | API gateway and rate limiting | With Phase 7 |
-| Operations search, risk review and replay APIs | With the phase that creates each need |
+| Operations search, risk review, webhook and dead-letter replay APIs | With the phase that creates each need |
 | Web user interface | None, API only |
 
 ## Needed for Phase 7

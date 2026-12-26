@@ -33,6 +33,7 @@ public final class LocalDatabase {
     try (Connection connection = server.getPostgresDatabase().getConnection()) {
       createOwnedDatabase(connection, "merchant", required("MERCHANT_DB_PASSWORD"));
       createOwnedDatabase(connection, "payment", required("PAYMENT_DB_PASSWORD"));
+      createOwnedDatabase(connection, "risk", required("RISK_DB_PASSWORD"));
     }
     System.out.println("Local PostgreSQL is ready on port " + port);
     while (!Files.exists(stopFile)) {

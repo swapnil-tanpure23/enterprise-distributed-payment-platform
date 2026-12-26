@@ -1,5 +1,6 @@
 package com.example.payment;
 
+import com.example.platform.messaging.OutboxConfiguration;
 import com.example.platform.web.WebSupportConfiguration;
 import java.time.Clock;
 import org.springframework.boot.SpringApplication;
@@ -12,7 +13,7 @@ import org.springframework.context.annotation.Import;
 /** Callers authenticate with merchant API keys, so the default in-memory user is switched off. */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ConfigurationPropertiesScan
-@Import(WebSupportConfiguration.class)
+@Import({WebSupportConfiguration.class, OutboxConfiguration.class})
 public class PaymentApplication {
 
   public static void main(String[] args) {

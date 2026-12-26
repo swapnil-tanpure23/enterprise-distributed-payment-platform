@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Builds and starts PostgreSQL, Merchant Service and Payment Service locally, without Docker.
+  Builds and starts PostgreSQL, Kafka and all services locally, without Docker.
 .PARAMETER SkipBuild
   Use the jars from the previous build.
 #>
@@ -13,12 +13,13 @@ $local = Join-Path $root '.local'
 $logs = Join-Path $local 'logs'
 $pidFile = Join-Path $local 'processes.json'
 $databasePort = 15432
+$kafkaPort = 19092
 
 if (Test-Path $pidFile) {
     throw 'Already started. Run platform\scripts\stop-local.ps1 first.'
 }
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in $databasePort, 8081, 8082, 9081, 9082 } |
+    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), 8081, 8082, 9081, 9082, 9083 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "These ports are in use: $($busy -join ', ')" }
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -42,18 +43,19 @@ if (-not $SkipBuild) {
 
 # Random per-machine passwords, kept out of source control.
 $secretsFile = Join-Path $local 'secrets.json'
-if (-not (Test-Path $secretsFile)) {
-    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
-    $secrets = [ordered]@{}
-    foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD',
-        'OPS_ANALYST_PASSWORD', 'PAYMENT_SERVICE_PASSWORD') {
+$secrets = New-Object psobject
+if (Test-Path $secretsFile) { $secrets = Get-Content $secretsFile -Raw | ConvertFrom-Json }
+$generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'RISK_DB_PASSWORD',
+    'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD', 'PAYMENT_SERVICE_PASSWORD') {
+    if (-not $secrets.$name) {
         $bytes = New-Object byte[] 24
         $generator.GetBytes($bytes)
-        $secrets[$name] = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        $value = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        $secrets | Add-Member -NotePropertyName $name -NotePropertyValue $value
     }
-    $secrets | ConvertTo-Json | Out-File $secretsFile -Encoding ascii
 }
-$secrets = Get-Content $secretsFile -Raw | ConvertFrom-Json
+$secrets | ConvertTo-Json | Out-File $secretsFile -Encoding ascii
 
 $started = @()
 function Start-Jar([string]$name, [string]$jar, [int]$heapMb, [hashtable]$settings) {
@@ -61,13 +63,18 @@ function Start-Jar([string]$name, [string]$jar, [int]$heapMb, [hashtable]$settin
     foreach ($key in $settings.Keys) { Set-Item "env:$key" $settings[$key] }
     try {
         $process = Start-Process $java -PassThru -WindowStyle Hidden `
-            -ArgumentList "-Xmx${heapMb}m", '-jar', "`"$(Join-Path $root $jar)`"" `
+            -ArgumentList "-Xmx${heapMb}m", '-XX:+UseSerialGC', '-jar', "`"$(Join-Path $root $jar)`"" `
             -RedirectStandardOutput (Join-Path $logs "$name.log") `
             -RedirectStandardError (Join-Path $logs "$name.err.log")
     } finally {
         foreach ($key in $settings.Keys) { Remove-Item "env:$key" }
     }
-    $script:started += @{ name = $name; id = $process.Id; startedAt = $process.StartTime.ToString('o') }
+    $script:started += @{
+        name      = $name
+        id        = $process.Id
+        startedAt = $process.StartTime.ToString('o')
+        stopFile  = [string]($settings.Values | Where-Object { $_ -like '*\stop-*' } | Select-Object -First 1)
+    }
     ConvertTo-Json @($script:started) | Out-File $pidFile -Encoding ascii
     return $process
 }
@@ -89,16 +96,27 @@ function Test-Ready([int]$port) {
     } catch { return $false }
 }
 
+function Test-Announced([string]$name) {
+    $log = Get-Content (Join-Path $logs "$name.log") -Raw -ErrorAction SilentlyContinue
+    return $log -match 'is ready on port'
+}
+
 $database = Start-Jar 'local-db' 'platform\local-db\target\local-db.jar' 64 @{
     LOCAL_DB_DATA_DIR    = Join-Path $local 'postgres'
     LOCAL_DB_PORT        = "$databasePort"
     LOCAL_DB_STOP_FILE   = Join-Path $local 'stop-db'
     MERCHANT_DB_PASSWORD = $secrets.MERCHANT_DB_PASSWORD
     PAYMENT_DB_PASSWORD  = $secrets.PAYMENT_DB_PASSWORD
+    RISK_DB_PASSWORD     = $secrets.RISK_DB_PASSWORD
 }
-Wait-Until 'local-db' $database {
-    (Get-Content (Join-Path $logs 'local-db.log') -Raw -ErrorAction SilentlyContinue) -match 'is ready'
+$kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 192 @{
+    LOCAL_KAFKA_DATA_DIR    = Join-Path $local 'kafka'
+    LOCAL_KAFKA_PORT        = "$kafkaPort"
+    LOCAL_KAFKA_STOP_FILE   = Join-Path $local 'stop-kafka'
+    LOCAL_KAFKA_TOPICS_FILE = Join-Path $root 'contracts\events\topics.properties'
 }
+Wait-Until 'local-db' $database { Test-Announced 'local-db' }
+Wait-Until 'local-kafka' $kafka { Test-Announced 'local-kafka' }
 
 $merchant = Start-Jar 'merchant-service' 'services\merchant-service\target\merchant-service.jar' 192 @{
     MERCHANT_DB_URL          = "jdbc:postgresql://localhost:$databasePort/merchant"
@@ -114,7 +132,17 @@ $payment = Start-Jar 'payment-service' 'services\payment-service\target\payment-
     PAYMENT_DB_PASSWORD      = $secrets.PAYMENT_DB_PASSWORD
     MERCHANT_SERVICE_URL     = 'http://localhost:8081'
     PAYMENT_SERVICE_PASSWORD = $secrets.PAYMENT_SERVICE_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS  = "127.0.0.1:$kafkaPort"
+}
+$risk = Start-Jar 'risk-service' 'services\risk-service\target\risk-service.jar' 160 @{
+    RISK_DB_URL              = "jdbc:postgresql://localhost:$databasePort/risk"
+    RISK_DB_USERNAME         = 'risk'
+    RISK_DB_PASSWORD         = $secrets.RISK_DB_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS  = "127.0.0.1:$kafkaPort"
+    # stop-local.ps1 stops services hard, so the next start has to wait this long for the old one.
+    KAFKA_SESSION_TIMEOUT_MS = '10000'
 }
 Wait-Until 'merchant-service' $merchant { Test-Ready 9081 }
 Wait-Until 'payment-service' $payment { Test-Ready 9082 }
+Wait-Until 'risk-service' $risk { Test-Ready 9083 }
 Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082'

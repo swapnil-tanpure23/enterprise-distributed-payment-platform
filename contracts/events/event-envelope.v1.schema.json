@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event envelope",
+  "description": "Common to every event. Unknown fields are allowed, so optional fields can be added within a version.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "occurredAt",
+    "producer",
+    "aggregateType",
+    "aggregateId",
+    "aggregateVersion",
+    "correlationId",
+    "data"
+  ],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "type": "string", "pattern": "^[a-z]+(\\.[a-z]+)+$", "maxLength": 120 },
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "producer": { "type": "string", "minLength": 1 },
+    "aggregateType": { "type": "string", "minLength": 1 },
+    "aggregateId": { "type": "string", "format": "uuid" },
+    "aggregateVersion": {
+      "description": "Version of the aggregate after the change, for detecting stale events.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "correlationId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" },
+    "causationId": {
+      "description": "The event that led to this one, if any.",
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "traceparent": {
+      "description": "W3C trace context of the work that caused the event.",
+      "type": ["string", "null"]
+    },
+    "data": { "type": "object" }
+  }
+}

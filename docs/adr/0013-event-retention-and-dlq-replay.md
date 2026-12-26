@@ -1,6 +1,6 @@
 # 0013. Event retention and DLQ replay
 
-**Status:** Proposed, for Phase 2
+**Status:** Accepted, retention and replay tooling still to build
 
 ## Context
 

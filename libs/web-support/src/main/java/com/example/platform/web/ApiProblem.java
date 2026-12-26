@@ -1,5 +1,6 @@
 package com.example.platform.web;
 
+import com.example.platform.kernel.CorrelationId;
 import java.net.URI;
 import java.util.Locale;
 import org.springframework.http.HttpStatusCode;

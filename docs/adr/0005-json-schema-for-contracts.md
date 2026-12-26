@@ -8,7 +8,7 @@ Contracts must be checked automatically. A registry is one more thing to run.
 
 ## Decision
 
-Use OpenAPI 3.1 for HTTP and JSON Schema files for events, both in `contracts/` and checked by tests.
+Use OpenAPI 3.1 for HTTP and JSON Schema files for events, both in `contracts/`. Tests check HTTP bodies. Events are validated at run time by producer and consumer. Unknown fields are allowed, so optional fields can be added within a version; anything else needs a new version.
 
 ## Consequences
 

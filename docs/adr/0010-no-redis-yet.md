@@ -8,7 +8,7 @@ The blueprint suggests Redis for velocity counters and caching. Nothing needs it
 
 ## Decision
 
-Cache verified credentials in process for 30 seconds. Keep limits in PostgreSQL.
+Cache verified credentials in process for 30 seconds. Keep limits and velocity counts in PostgreSQL.
 
 ## Consequences
 

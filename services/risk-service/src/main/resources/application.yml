@@ -1,0 +1,60 @@
+spring:
+  application:
+    name: risk-service
+  datasource:
+    # No defaults for credentials: a service without configuration must not start.
+    url: ${RISK_DB_URL}
+    username: ${RISK_DB_USERNAME}
+    password: ${RISK_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      connection-timeout: 2000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        max.poll.interval.ms: 300000
+        # How long Kafka waits for a dead consumer before giving its partitions to another.
+        session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
+    listener:
+      # The offset is committed after each message, once its database transaction has committed.
+      ack-mode: record
+      observation-enabled: true
+    producer: # For dead letters.
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 4000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+# There is no API here, only health and metrics. The port is never routed publicly.
+server:
+  port: ${MANAGEMENT_PORT:9083}
+  shutdown: graceful
+
+management:
+  tracing:
+    propagation:
+      type: w3c
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}

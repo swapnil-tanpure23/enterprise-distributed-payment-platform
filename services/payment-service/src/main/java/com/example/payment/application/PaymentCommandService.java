@@ -45,16 +45,19 @@ public class PaymentCommandService {
   private final PaymentRepository payments;
   private final IdempotencyStore idempotency;
   private final DailyUsage dailyUsage;
+  private final PaymentEvents events;
   private final Clock clock;
 
   public PaymentCommandService(
       PaymentRepository payments,
       IdempotencyStore idempotency,
       DailyUsage dailyUsage,
+      PaymentEvents events,
       Clock clock) {
     this.payments = payments;
     this.idempotency = idempotency;
     this.dailyUsage = dailyUsage;
+    this.events = events;
     this.clock = clock;
   }
 
@@ -99,6 +102,7 @@ public class PaymentCommandService {
 
     checkMerchantMayPay(merchant, command.money());
     payments.insert(payment);
+    events.created(payment);
     // Last, because it locks a row shared by all of the merchant's payments today.
     if (!dailyUsage.tryReserve(
         merchant.id(), utcDay(now), command.money(), merchant.dailyLimitMinor())) {

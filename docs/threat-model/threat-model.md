@@ -1,9 +1,9 @@
-# Threat model (Phase 1)
+# Threat model (Phases 1 and 2)
 
 Assets: payment records, merchant API keys, operator access, the audit log. No card data is held.
 
 Trust boundaries: internet to Payment Service, operators to Merchant Service, service to service,
-service to database.
+service to database, services to Kafka.
 
 | Threat | Control today | Still open |
 |---|---|---|
@@ -18,6 +18,9 @@ service to database.
 | API key guessing, or hash checks used to exhaust CPU | 256-bit secrets, format check, no hashing for unknown prefixes | Rate limiting |
 | Revoked key keeps working | 30-second cache limit | |
 | Internal endpoint called from outside | `SERVICE` role required | Network isolation in Phase 7 |
+| Personal or payment data spreads through events | Events carry IDs, amount and currency only | |
+| Malformed or hostile event stops a consumer | Schema check, then dead-letter; values are never copied to logs or headers | |
+| Forged or replayed event | Inbox discards known event IDs | Kafka authentication and ACLs in Phase 7: anyone who can reach the broker can publish |
 | Traffic interception | None locally | TLS in Phase 7 |
 | Operator password compromise | Random passwords, no defaults | OIDC with MFA |
 | Webhook SSRF | Not applicable yet | Phase 5 |

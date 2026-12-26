@@ -12,6 +12,10 @@
 | Idempotency key | Client-chosen key that makes retrying a command safe. |
 | Request fingerprint | SHA-256 of an operation and its parsed parameters. |
 | Provider boundary | Entry to `PENDING_PROCESSOR`. After it, money may have moved. |
+| Outbox | Table of events written with the state change they describe, then published. |
+| Inbox | Table of event IDs a consumer has already processed. |
+| Dead letter | Message set aside after its processing failed for good. |
+| Velocity | How many payments, and how much money, a merchant takes per minute. |
 | Unknown outcome | The provider was asked and no answer arrived. Neither success nor failure. |
 
 ## Payment states
@@ -67,6 +71,10 @@ stateDiagram-v2
 | A merchant reaches only its own payments | `merchant_id` in every repository query |
 | Daily volume stays within the limit | Conditional update of one `merchant_daily_usage` row |
 | Only legal state changes happen | `PaymentTransitionPolicy`, plus a version check on update |
+| A payment and its event commit together | The outbox refuses to write outside a transaction |
+| An event counts as published only after Kafka acknowledges it | `OutboxRelay` |
+| Events of one payment stay in order | The relay's claim query, and the payment ID as partition key |
+| A repeated event has no further effect | Primary key on `inbox_processed_events`, written with the effect |
 | Privileged changes are always audited | Audit row in the same transaction, protected by a trigger |
 
-The outbox, provider, ledger and refund invariants arrive with their phases.
+The provider, ledger and refund invariants arrive with their phases.

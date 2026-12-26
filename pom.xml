@@ -20,10 +20,13 @@
   <modules>
     <module>libs/shared-kernel</module>
     <module>libs/web-support</module>
+    <module>libs/messaging</module>
     <module>libs/test-support</module>
     <module>services/merchant-service</module>
     <module>services/payment-service</module>
+    <module>services/risk-service</module>
     <module>platform/local-db</module>
+    <module>platform/local-kafka</module>
   </modules>
 
   <properties>
@@ -49,6 +52,11 @@
       <dependency>
         <groupId>com.example.payments</groupId>
         <artifactId>web-support</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.example.payments</groupId>
+        <artifactId>messaging</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

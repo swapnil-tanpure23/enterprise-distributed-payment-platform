@@ -54,6 +54,25 @@ function New-Payment([string]$apiKey, [string]$key, [long]$amount) {
     }
 }
 
+function Get-Metric([int]$port, [string]$pattern) {
+    $text = (Invoke-WebRequest "http://localhost:$port/actuator/prometheus" -UseBasicParsing).Content
+    $line = $text -split "`n" | Where-Object { $_ -match "^$pattern " } | Select-Object -First 1
+    if ($line) { return [double]($line -split ' ')[-1] }
+    return 0
+}
+
+# Events left over from an earlier run are counted first, so wait for them before taking a baseline.
+# Kafka can take 45 seconds to replace a consumer that was killed.
+$countedMetric = 'velocity_events_total\{result="counted"\}'
+$assignedMetric = 'kafka_consumer_coordinator_assigned_partitions\{.*\}'
+$deadline = (Get-Date).AddSeconds(60)
+do {
+    $countedBefore = Get-Metric 9083 $countedMetric
+    Start-Sleep -Seconds 2
+    $settled = (Get-Metric 9083 $assignedMetric) -gt 0 -and (Get-Metric 9083 $countedMetric) -eq $countedBefore
+} until ($settled -or (Get-Date) -gt $deadline)
+Assert-That 'risk service is consuming and has caught up' $settled $true
+
 $a = New-Merchant 'merchant-a'
 $keyA = New-ApiKey $a
 $keyB = New-ApiKey (New-Merchant 'merchant-b')
@@ -77,6 +96,13 @@ $suspended = Invoke-Api PUT "$merchants/$a/status" $admin @{ status = 'SUSPENDED
 Assert-That 'merchant is suspended' $suspended.json.status 'SUSPENDED'
 # A fresh key avoids waiting out the 30-second credential cache.
 Assert-That 'suspended merchant cannot create payments' (New-Payment (New-ApiKey $a) 'create-2' 1).json.code 'MERCHANT_SUSPENDED'
+
+$deadline = (Get-Date).AddSeconds(20)
+while ((Get-Metric 9083 $countedMetric) -lt $countedBefore + 1 -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 250
+}
+Assert-That 'risk service counted exactly the one accepted payment' ((Get-Metric 9083 $countedMetric) - $countedBefore) 1
+Assert-That 'no event is left in the outbox' (Get-Metric 9082 'outbox_unpublished') 0
 
 if ($script:failures) { Write-Host "$($script:failures) check(s) failed"; exit 1 }
 Write-Host 'All checks passed'
