@@ -8,6 +8,7 @@ $secrets = Get-Content (Join-Path $root '.local\secrets.json') -Raw | ConvertFro
 $merchants = 'http://localhost:8081/api/v1/merchants'
 $payments = 'http://localhost:8082/api/v1/payments'
 $risk = 'http://localhost:8083/api/v1/risk'
+$ledger = 'http://localhost:8085/api/v1/ledger'
 $run = [guid]::NewGuid().ToString('N').Substring(0, 8)
 function New-Basic([string]$user, [string]$password) {
     $bytes = [Text.Encoding]::ASCII.GetBytes("${user}:$password")
@@ -15,12 +16,13 @@ function New-Basic([string]$user, [string]$password) {
 }
 $admin = New-Basic 'platform-admin' $secrets.PLATFORM_ADMIN_PASSWORD
 $analyst = New-Basic 'risk-analyst' $secrets.RISK_ANALYST_PASSWORD
+$finance = New-Basic 'finance-analyst' $secrets.FINANCE_ANALYST_PASSWORD
 $script:failures = 0
 
 function Invoke-Api([string]$method, [string]$uri, [hashtable]$headers, $body) {
     $request = @{ Method = $method; Uri = $uri; Headers = $headers; UseBasicParsing = $true; TimeoutSec = 15 }
     if ($null -ne $body) {
-        $request.Body = $body | ConvertTo-Json
+        $request.Body = $body | ConvertTo-Json -Depth 5
         $request.ContentType = 'application/json'
     }
     try {
@@ -133,13 +135,33 @@ Assert-That 'refused payment is declined' (Wait-Payment $keyB $held[1] 'DECLINED
 $cancelled = Invoke-Api POST "$payments/$($held[2])/cancel" @{ Authorization = "ApiKey $keyB"; 'Idempotency-Key' = 'cancel-1' }
 Assert-That 'held payment can be cancelled' $cancelled.json.status 'CANCELLED'
 
+# --- Ledger. Merchant B has one captured payment, of 101. ---
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 250
+    $account = (Invoke-Api GET "$ledger/accounts?merchantId=$b" $finance).json.items | Select-Object -First 1
+} until ($account -or (Get-Date) -gt $deadline)
+Assert-That 'ledger owes the merchant exactly the captured payment' $account.balance 101
+$journals = @((Invoke-Api GET "$ledger/journals?paymentId=$($held[0])" $finance).json.items)
+Assert-That 'captured payment has one journal' $journals.Count 1
+$debits = ($journals[0].lines | Measure-Object debit -Sum).Sum
+Assert-That 'its debits equal its credits' $debits ($journals[0].lines | Measure-Object credit -Sum).Sum
+Assert-That 'declined payment has no journal' @((Invoke-Api GET "$ledger/journals?paymentId=$($held[1])" $finance).json.items).Count 0
+$unbalanced = Invoke-Api PUT "$ledger/adjustments/$([guid]::NewGuid())" $finance @{
+    description = 'Smoke test'
+    entries     = @(@{ account = $account.code; side = 'DEBIT'; amount = 100 },
+        @{ account = 'PROCESSOR_CLEARING:INR'; side = 'CREDIT'; amount = 99 })
+}
+Assert-That 'unbalanced journal is refused' $unbalanced.json.code 'JOURNAL_UNBALANCED'
+Assert-That 'ledger check passes' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
+
 # --- Suspension ---
 $suspended = Invoke-Api PUT "$merchants/$a/status" $admin @{ status = 'SUSPENDED' }
 Assert-That 'merchant is suspended' $suspended.json.status 'SUSPENDED'
 # A fresh key avoids waiting out the 30-second credential cache.
 Assert-That 'suspended merchant cannot create payments' (New-Payment (New-ApiKey $a) 'create-2' 1).json.code 'MERCHANT_SUSPENDED'
 
-foreach ($port in 9082, 9083, 9084) {
+foreach ($port in 9082, 9083, 9084, 9085) {
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Metric $port 'outbox_unpublished') -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Assert-That "no event is left in the outbox behind port $port" (Get-Metric $port 'outbox_unpublished') 0

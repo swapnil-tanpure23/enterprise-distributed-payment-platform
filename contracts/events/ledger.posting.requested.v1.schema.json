@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ledger.posting.requested",
+  "description": "A movement of money must be recorded in the ledger. Topic ledger.commands.v1, keyed by operation ID. May be repeated for one operation.",
+  "$ref": "event-envelope.v1.schema.json",
+  "properties": {
+    "eventType": {
+      "const": "ledger.posting.requested"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "aggregateType": {
+      "const": "LedgerPosting"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "operationId",
+        "paymentId",
+        "merchantId",
+        "postingType",
+        "amountMinor",
+        "currency"
+      ],
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The provider operation that moved the money. Posted at most once."
+        },
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "postingType": {
+          "enum": [
+            "PAYMENT_CAPTURE"
+          ]
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    }
+  }
+}

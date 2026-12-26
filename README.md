@@ -14,7 +14,8 @@ tokens only: no real cards, banks or money. The full specification is
 | 1 | Merchant and payment slice without Kafka | Done |
 | 2 | Kafka, outbox, inbox, DLQ | Done |
 | 3 | Risk decisions, provider adapter, payment saga | Done |
-| 4–8 | Ledger, refunds and webhooks, reconciliation, AWS, readiness | Not started |
+| 4 | Double-entry ledger with rebuildable balances | Done |
+| 5–8 | Refunds and webhooks, reconciliation, AWS, readiness | Not started |
 
 ## Requirements
 
@@ -54,6 +55,7 @@ is for development only.
 | Payment Service | http://localhost:8082 | http://localhost:9082/actuator |
 | Risk Service | http://localhost:8083 | http://localhost:9083/actuator |
 | Processor Adapter | none, driven by events | http://localhost:9084/actuator |
+| Ledger Service | http://localhost:8085 | http://localhost:9085/actuator |
 | Provider simulator | http://localhost:18080 | none |
 
 The payment method token decides how a payment ends. The

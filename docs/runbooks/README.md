@@ -47,7 +47,7 @@ compare it with `payment_state_transitions`. Do not edit the payment row by hand
 - **After a crash:** wait 45 seconds. Kafka reassigns partitions only once it gives up on the dead
   consumer.
 - **Check:** readiness of the consumer at `/actuator/health/readiness`: Payment Service on `:9082`, Risk
-  Service on `:9083`, Processor Adapter on `:9084`. While its database is down it retries the same
+  Service on `:9083`, Processor Adapter on `:9084`, Ledger Service on `:9085`. While its database is down it retries the same
   message on purpose and catches up by itself.
 
 ## Payments are stuck: `saga_stuck` is above 0
@@ -61,6 +61,8 @@ compare it with `payment_state_transitions`. Do not edit the payment row by hand
   ```
 
 - **`RISK_EVALUATION`:** check Risk Service and its dead letters.
+- **`LEDGER_POSTING`:** the payment is captured and only its journal is missing. Check Ledger Service
+  and its dead letters.
 - **`PROVIDER_OPERATION`:** look up `operation_id` as `internal_operation_id` in `provider_operations`.
   `UNKNOWN` means lookups are still running. No row means the request never arrived.
 - **Recover:** fix the cause. The saga asks again within 10 minutes.
@@ -84,3 +86,23 @@ number jumped, look at the reason codes first: a new rule set may be too strict.
   `PROCESSING_UNKNOWN`, and after 10 failed lookups to `FAILED_REQUIRES_REVIEW`.
 - **Check:** the `next try in` warnings in the Processor Adapter log, which carry the reason.
 - **Recover:** once the provider is back, waiting operations continue by themselves.
+
+## The ledger check fails: `ledger_unbalanced_journals` or `ledger_wrong_balances` is above 0
+
+The check runs every 5 minutes. `GET /api/v1/ledger/check` runs it at once.
+
+- **`ledger_wrong_balances`:** stored balances differ from the journals. The journals are right.
+  - **Impact:** the accounts API shows wrong amounts. No financial record is damaged.
+  - **Find out why first:** nothing in the platform should cause this, so suspect a manual change.
+  - **Recover:** `POST /api/v1/ledger/balances/rebuild`. Postings wait while it runs.
+- **`ledger_unbalanced_journals`:** a posted journal does not balance. The database refuses these, so
+  its triggers were bypassed.
+  - **Impact:** the financial record itself is wrong. Stop and escalate. Do not repair rows by hand.
+
+## A ledger command is in `ledger.commands.v1.ledger-service.posting.dlq`
+
+- **Impact:** a captured payment has no journal. `saga_stuck` rises as well.
+- **Same operation, other entries:** the log says `was already posted with other entries`. One of the
+  two amounts is wrong. Compare the payment with `GET /api/v1/ledger/journals?paymentId=...`, and
+  correct a wrong journal with `PUT /api/v1/ledger/adjustments/{operationId}`, using a new ID.
+- **Anything else:** fix the cause. Payment Service asks again by itself, so no replay is needed.

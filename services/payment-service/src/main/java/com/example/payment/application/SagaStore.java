@@ -13,6 +13,8 @@ public interface SagaStore {
     /** A risk analyst decides next. */
     RISK_REVIEW,
     PROVIDER_OPERATION,
+    /** Captured. The ledger still has to record it. */
+    LEDGER_POSTING,
     /** The provider's outcome could not be found out, and a person must. */
     MANUAL_RESOLUTION,
     DONE

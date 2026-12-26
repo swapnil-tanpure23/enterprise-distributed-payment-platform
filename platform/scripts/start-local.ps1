@@ -20,7 +20,7 @@ if (Test-Path $pidFile) {
     throw 'Already started. Run platform\scripts\stop-local.ps1 first.'
 }
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 9081, 9082, 9083, 9084 } |
+    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 8085, 9081, 9082, 9083, 9084, 9085 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "These ports are in use: $($busy -join ', ')" }
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -48,8 +48,8 @@ $secrets = New-Object psobject
 if (Test-Path $secretsFile) { $secrets = Get-Content $secretsFile -Raw | ConvertFrom-Json }
 $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
 foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'RISK_DB_PASSWORD',
-    'PROCESSOR_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD',
-    'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD') {
+    'PROCESSOR_DB_PASSWORD', 'LEDGER_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD',
+    'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD', 'FINANCE_ANALYST_PASSWORD') {
     if (-not $secrets.$name) {
         $bytes = New-Object byte[] 24
         $generator.GetBytes($bytes)
@@ -111,6 +111,7 @@ $database = Start-Jar 'local-db' 'platform\local-db\target\local-db.jar' 64 @{
     PAYMENT_DB_PASSWORD   = $secrets.PAYMENT_DB_PASSWORD
     RISK_DB_PASSWORD      = $secrets.RISK_DB_PASSWORD
     PROCESSOR_DB_PASSWORD = $secrets.PROCESSOR_DB_PASSWORD
+    LEDGER_DB_PASSWORD    = $secrets.LEDGER_DB_PASSWORD
 }
 $kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 192 @{
     LOCAL_KAFKA_DATA_DIR    = Join-Path $local 'kafka'
@@ -164,8 +165,17 @@ $processor = Start-Jar 'processor-adapter' 'services\processor-adapter\target\pr
     OPERATIONS_MAX_SUBMISSIONS = '4'
     OPERATIONS_MAX_LOOKUPS     = '4'
 }
+$ledger = Start-Jar 'ledger-service' 'services\ledger-service\target\ledger-service.jar' 160 @{
+    LEDGER_DB_URL            = "jdbc:postgresql://localhost:$databasePort/ledger"
+    LEDGER_DB_USERNAME       = 'ledger'
+    LEDGER_DB_PASSWORD       = $secrets.LEDGER_DB_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS  = "127.0.0.1:$kafkaPort"
+    KAFKA_SESSION_TIMEOUT_MS = $sessionTimeout
+    FINANCE_ANALYST_PASSWORD = $secrets.FINANCE_ANALYST_PASSWORD
+}
 Wait-Until 'merchant-service' $merchant { Test-Ready 9081 }
 Wait-Until 'payment-service' $payment { Test-Ready 9082 }
 Wait-Until 'risk-service' $risk { Test-Ready 9083 }
 Wait-Until 'processor-adapter' $processor { Test-Ready 9084 }
-Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083'
+Wait-Until 'ledger-service' $ledger { Test-Ready 9085 }
+Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083   Ledger API: http://localhost:8085'

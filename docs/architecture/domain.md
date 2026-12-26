@@ -20,6 +20,11 @@
 | Provider operation | One charge at the provider. Its ID is also the provider's idempotency key. |
 | Rule set | A published, immutable version of all risk rules. |
 | Review | An analyst's final decision on a payment that the rules held back. |
+| Journal | A balanced set of debits and credits that records one movement of money. Never changed. |
+| Clearing account | What the processor has collected and still owes us. |
+| Merchant payable | What we owe a merchant. |
+| Adjustment | A journal a person posts to correct earlier ones. |
+| Balance projection | Stored account balances, derived from the journals. |
 | Unknown outcome | The provider was asked and no answer arrived. Neither success nor failure. |
 
 ## Payment states
@@ -91,6 +96,10 @@ stateDiagram-v2
 | Decisions, reviews, risk levels and published rules never change | Triggers |
 | A merchant cannot outrun the velocity rules | The count and the decision share a transaction, and the counter's row lock makes them take turns |
 | Declined money does not use up the daily limit | Released in the transaction that declines |
+| A journal balances in every currency | `Journal`, and a database trigger at commit |
+| A posted journal never changes | Triggers refuse updates and deletes. The stated line count refuses later additions. |
+| An operation is posted once | Unique `source_operation_id`, claimed in the posting's transaction |
+| Balances match the journals | Updated in the same transaction, checked every 5 minutes, rebuildable |
 | Privileged changes are always audited | Audit row in the same transaction, protected by a trigger |
 
-The ledger and refund invariants arrive with their phases.
+The refund invariants arrive with Phase 5.

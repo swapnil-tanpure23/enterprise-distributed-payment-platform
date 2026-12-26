@@ -1,9 +1,9 @@
-# Threat model (Phases 1 to 3)
+# Threat model (Phases 1 to 4)
 
-Assets: payment records, merchant API keys, operator access, the audit log. No card data is held.
+Assets: payment records, merchant API keys, operator access, the audit log, the ledger. No card data is held.
 
 Trust boundaries: internet to Payment Service, operators to Merchant Service, analysts to Risk
-Service, service to service, service to database, services to Kafka, Processor Adapter to provider.
+and Ledger Service, service to service, service to database, services to Kafka, Processor Adapter to provider.
 
 | Threat | Control today | Still open |
 |---|---|---|
@@ -23,6 +23,8 @@ Service, service to service, service to database, services to Kafka, Processor A
 | Forged risk approval or provider result | The operation ID must match the payment's | Kafka authentication and ACLs in Phase 7 |
 | Merchant probes the risk rules | Only `RISK_DECLINED` is shown | |
 | Merchant outruns the velocity rules with a burst | Counted in the transaction that decides | |
+| Someone alters the financial history | Triggers refuse changes, and unbalanced or extended journals. A regular check compares balances with journals. | The database owner could drop the triggers |
+| Analyst posts a false adjustment | Append-only, with name, time and description | A second approval; one shared `finance-analyst` login until OIDC |
 | Analyst denies or rewrites a decision | Append-only rows with name, time and note | One shared `risk-analyst` login until OIDC |
 | Provider answer misread as "not executed" | Everything undocumented counts as unknown | |
 | Malformed or hostile event stops a consumer | Schema check, then dead-letter; values are never copied to logs or headers | |

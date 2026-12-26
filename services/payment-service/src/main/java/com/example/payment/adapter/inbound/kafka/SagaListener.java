@@ -22,6 +22,8 @@ class SagaListener {
 
   record OutcomeUnknown(UUID operationId, UUID paymentId) {}
 
+  record LedgerPosted(UUID operationId, UUID paymentId) {}
+
   private final EventCodec codec;
   private final PaymentSagaService saga;
 
@@ -32,7 +34,7 @@ class SagaListener {
 
   @KafkaListener(
       id = ID,
-      topics = {"risk.events.v1", "processor.events.v1"})
+      topics = {"risk.events.v1", "processor.events.v1", "ledger.events.v1"})
   void onMessage(ConsumerRecord<String, String> message) {
     EventEnvelope event = codec.read(message.value());
     CorrelationId.runWith(event.correlationId(), () -> handle(event));
@@ -55,6 +57,10 @@ class SagaListener {
       }
       case "processor.operation.completed" ->
           saga.operationCompleted(event.eventId(), codec.data(event, OperationResult.class));
+      case "ledger.posting.completed" -> {
+        var data = codec.data(event, LedgerPosted.class);
+        saga.ledgerPosted(event.eventId(), data.paymentId(), data.operationId());
+      }
       default -> {} // Added later by its producer, and not needed here.
     }
   }

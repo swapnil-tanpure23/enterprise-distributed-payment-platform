@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: ledger-service
+  datasource:
+    # No defaults for credentials: a service without configuration must not start.
+    url: ${LEDGER_DB_URL}
+    username: ${LEDGER_DB_USERNAME}
+    password: ${LEDGER_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      connection-timeout: 2000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        max.poll.interval.ms: 300000
+        # How long Kafka waits for a dead consumer before giving its partitions to another.
+        session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
+    listener:
+      # The offset is committed after each message, once its database transaction has committed.
+      ack-mode: record
+      observation-enabled: true
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 4000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+  task:
+    scheduling:
+      # A long check must not delay publishing.
+      pool:
+        size: 2
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: ${SERVER_PORT:8085}
+  shutdown: graceful
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:9085}
+  tracing:
+    propagation:
+      type: w3c
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+
+app:
+  ledger:
+    check-interval: ${LEDGER_CHECK_INTERVAL:5m}
+  outbox:
+    poll-interval: ${OUTBOX_POLL_INTERVAL:500ms}
+  finance-analyst:
+    username: finance-analyst
+    password: ${FINANCE_ANALYST_PASSWORD}

@@ -35,6 +35,7 @@ public final class LocalDatabase {
       createOwnedDatabase(connection, "payment", required("PAYMENT_DB_PASSWORD"));
       createOwnedDatabase(connection, "risk", required("RISK_DB_PASSWORD"));
       createOwnedDatabase(connection, "processor", required("PROCESSOR_DB_PASSWORD"));
+      createOwnedDatabase(connection, "ledger", required("LEDGER_DB_PASSWORD"));
     }
     System.out.println("Local PostgreSQL is ready on port " + port);
     while (!Files.exists(stopFile)) {

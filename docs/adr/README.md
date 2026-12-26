@@ -10,7 +10,7 @@
 | [0006](0006-polling-outbox-before-cdc.md) | Polling outbox before CDC | Accepted |
 | [0007](0007-saga-orchestration.md) | Saga orchestration | Accepted |
 | [0008](0008-a-provider-timeout-is-an-unknown-outcome.md) | A provider timeout is an unknown outcome | Accepted |
-| [0009](0009-immutable-ledger-with-a-rebuildable-balance.md) | Immutable ledger with a rebuildable balance | Accepted, implemented in Phase 4 |
+| [0009](0009-immutable-ledger-with-a-rebuildable-balance.md) | Immutable ledger with a rebuildable balance | Accepted |
 | [0010](0010-no-redis-yet.md) | No Redis yet | Accepted |
 | [0011](0011-api-keys-for-merchants-oidc-later-for-people.md) | API keys for merchants, OIDC later for people | Accepted, operator part is interim |
 | [0012](0012-rolling-ecs-deployment-before-blue-green.md) | Rolling ECS deployment before blue/green | Proposed, for Phase 7 |

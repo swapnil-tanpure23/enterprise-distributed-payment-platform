@@ -79,6 +79,10 @@ public final class TestKafka {
     var broker = new EmbeddedKafkaKraftBroker(1, 1);
     broker.brokerProperty("auto.create.topics.enable", "false");
     broker.brokerProperty("group.initial.rebalance.delay.ms", "0");
+    // Windows reserves the full size of every index file and cannot delete them afterwards. With
+    // Kafka's defaults, each test run would leave over 1 GB in the temporary directory.
+    broker.brokerProperty("log.index.size.max.bytes", "65536");
+    broker.brokerProperty("offsets.topic.num.partitions", "1");
     broker.afterPropertiesSet();
     broker.addTopics(
         topics.stringPropertyNames().stream()

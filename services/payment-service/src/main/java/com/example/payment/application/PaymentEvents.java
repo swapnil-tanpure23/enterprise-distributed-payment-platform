@@ -17,4 +17,12 @@ public interface PaymentEvents {
    * @param cause the event that led to this, or null
    */
   void requestCharge(Payment payment, UUID operationId, UUID cause);
+
+  /**
+   * Asks the ledger to record a captured payment. May be sent repeatedly with the same operation
+   * ID, which stands for one journal.
+   *
+   * @param cause the event that led to this, or null
+   */
+  void requestLedgerPosting(Payment payment, UUID operationId, UUID cause);
 }

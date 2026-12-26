@@ -21,7 +21,8 @@ Each has a default, so work can continue without an answer.
 | Should a held payment expire if nobody decides? | No, it waits | Now |
 | Is manual capture wanted? The blueprint has the field but no capture endpoint. | Automatic only | Now |
 | What are the risk thresholds? | Samples: INR review from 50,000 and decline from 500,000. Per merchant in 5 minutes, review from 100 payments and decline from 500. Review from the 5th identical attempt in 10 minutes. | Before real use |
-| Are platform fees charged, and how much? | None | Phase 4 |
+| Are platform fees charged, and how much? | None | Now |
+| Must a second person approve a ledger adjustment? | No, one finance analyst is enough | Before real use |
 | Does a refund change the payment's status? Section 3.1 says yes and 3.2 says no. | Keep `CAPTURED` and show refund totals separately | Phase 5 |
 | What is the layout of the settlement file? | A CSV we define | Phase 6 |
 

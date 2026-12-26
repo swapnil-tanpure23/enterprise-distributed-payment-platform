@@ -7,6 +7,7 @@ flowchart LR
     merchant([Merchant system]) -->|payments| platform[Payment platform]
     operator([Platform operators]) -->|merchants, limits, keys| platform
     analyst([Risk analysts]) -->|reviews, risk levels| platform
+    finance([Finance analysts]) -->|balances, corrections| platform
     platform -->|charges| provider[Provider simulator]
     platform -.->|Phase 5| webhook[Merchant webhook endpoint]
 ```
@@ -29,7 +30,9 @@ flowchart TB
     kafka <-->|provider operations| processor[Processor Adapter]
     processor --> odb[(Processor DB)]
     processor -->|HTTP| provider[Provider simulator]
-    kafka -.-> ledger[Ledger Service]
+    kafka <-->|postings| ledger[Ledger Service]
+    ledger --> ldb[(Ledger DB)]
+    finance([Finance analyst]) --> ledger
     kafka -.-> notification[Notification Service]
     s3[(S3)] -.-> reconciliation[Reconciliation Service]
 ```
@@ -56,6 +59,7 @@ sequenceDiagram
     participant R as Risk Service
     participant A as Processor Adapter
     participant X as Provider
+    participant L as Ledger Service
     P->>R: risk.evaluation.requested
     R->>P: risk.evaluation.completed
     opt Held for review
@@ -68,6 +72,10 @@ sequenceDiagram
         A->>X: Look the charge up
     end
     A->>P: processor.operation.completed
+    opt Captured
+        P->>L: ledger.posting.requested
+        L->>P: ledger.posting.completed
+    end
 ```
 
 - Each step is one transaction: note the event as handled, move the payment, update the saga and
@@ -78,6 +86,8 @@ sequenceDiagram
 - Held payments wait for a person, without a time limit.
 - An answer that comes too late is ignored. One that contradicts a settled payment, or names another
   operation, is dead-lettered and changes nothing.
+- A payment is `CAPTURED` as soon as the provider says so, because the money has moved. The saga ends
+  only once the ledger has recorded it.
 - The merchant sees `RISK_DECLINED`, but not which rule caused it.
 - No service consumes `payment.created` yet. Phase 5 webhooks will.
 
@@ -97,6 +107,27 @@ sequenceDiagram
 Only a refused connection or the provider's documented "not executed" answer counts as certain.
 Timeouts, broken connections and any other answer are ambiguous. Each claim raises the row's
 version, so a worker that lost its lease cannot record a result.
+
+## The ledger
+
+Every captured payment becomes one journal. For INR 125.50:
+
+| Account | Debit | Credit |
+|---|---|---|
+| `PROCESSOR_CLEARING:INR`, owed to us by the processor | 12550 | |
+| `MERCHANT_PAYABLE:INR:<merchant>`, owed by us to the merchant | | 12550 |
+
+- Payment Service says what happened. The ledger alone decides which accounts that touches.
+- One transaction stores the journal, updates the balances and records the event. The provider
+  operation's ID is unique, so an operation is posted once. The same ID with other entries is
+  dead-lettered.
+- An unbalanced journal is refused twice: by the `Journal` class, and by the database at commit,
+  whoever wrote it. Posted journals and accounts cannot be changed, deleted or extended.
+- A finance analyst corrects a mistake with a new balanced journal, an adjustment.
+- Balances are a copy for fast reading. They are compared with the journals every 5 minutes, and can
+  be rebuilt from them while postings go on.
+
+The accounts are an illustration, not reviewed accounting policy. There are no fees or payouts.
 
 ## Risk evaluation
 
@@ -131,6 +162,7 @@ offset, the event ID, an error category, and the first and last failure times.
 | The client never receives the response | Retrying with the same key returns the original response. |
 | The process dies mid-request | PostgreSQL rolls the transaction back. The client retries. |
 | Kafka is down | Payments are still accepted. Events wait in the outbox and are retried up to a minute apart. |
+| Ledger Service is down | Payments are captured as usual. Their journals follow after the restart. |
 | Risk Service or Processor Adapter is down | Payments wait. The requests are in Kafka and are handled after the restart. |
 | Payment Service is killed during a saga | After the restart it handles waiting answers and asks again for missing ones. |
 | The provider refuses or cannot be reached | 6 tries, then the payment is declined with `PROVIDER_UNAVAILABLE`. |
@@ -148,6 +180,10 @@ offset, the event ID, an error category, and the first and last failure times.
   Phase 8 load tests will measure that cap.
 - There is no rate limiting or circuit breaker yet. During a provider outage every payment uses up its
   own tries.
+- Postings in one currency take turns on the clearing account's balance row. Phase 8 load tests will
+  measure that.
+- The ledger check reads every journal, so its cost grows with the ledger.
+- One finance analyst can post an adjustment alone. There is no second approval.
 - `FAILED_REQUIRES_REVIEW` has no way out yet. Phase 6 reconciliation will provide one.
 - A payment cancelled during review stays in the analyst's list. Deciding on it has no effect.
 - Idempotency records, published outbox rows and inbox entries are never deleted yet. Inbox entries

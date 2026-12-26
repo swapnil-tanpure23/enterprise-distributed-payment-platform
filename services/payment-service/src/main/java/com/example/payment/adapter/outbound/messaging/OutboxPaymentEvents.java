@@ -31,6 +31,14 @@ class OutboxPaymentEvents implements PaymentEvents {
       String currency,
       String paymentMethodToken) {}
 
+  record LedgerPostingRequested(
+      UUID operationId,
+      UUID paymentId,
+      UUID merchantId,
+      String postingType,
+      long amountMinor,
+      String currency) {}
+
   private final Outbox outbox;
   private final Clock clock;
 
@@ -102,5 +110,27 @@ class OutboxPaymentEvents implements PaymentEvents {
                 d.money().amountMinor(),
                 d.money().currency().name(),
                 d.paymentMethodToken())));
+  }
+
+  @Override
+  public void requestLedgerPosting(Payment payment, UUID operationId, UUID cause) {
+    var d = payment.details();
+    outbox.append(
+        new Outbox.Event(
+            "ledger.commands.v1",
+            "ledger.posting.requested",
+            1,
+            "LedgerPosting",
+            operationId,
+            0,
+            cause,
+            clock.instant(),
+            new LedgerPostingRequested(
+                operationId,
+                d.id(),
+                d.merchantId(),
+                "PAYMENT_CAPTURE",
+                d.money().amountMinor(),
+                d.money().currency().name())));
   }
 }

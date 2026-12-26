@@ -59,6 +59,7 @@ class SagaTest {
   private static final OpenApiContract CONTRACT = OpenApiContract.load("payment-service.v1.yaml");
   private static final String RISK = "risk.events.v1";
   private static final String PROCESSOR = "processor.events.v1";
+  private static final String LEDGER = "ledger.events.v1";
 
   @Autowired private MockMvc mvc;
   @Autowired private JdbcClient jdbc;
@@ -96,6 +97,35 @@ class SagaTest {
         .containsExactly("CREATED", "VALIDATING", "PENDING_RISK", "PENDING_PROCESSOR", "CAPTURED");
     assertThat(column(payment, "provider_reference")).isEqualTo("sim_123");
     assertThat(dailyUsage()).isEqualTo(100);
+    assertThat(step(payment)).isEqualTo("LEDGER_POSTING");
+    var posting = commands("ledger.commands.v1", operation, 1).getFirst().data();
+    assertThat(posting.path("paymentId").asText()).isEqualTo(payment.toString());
+    assertThat(posting.path("merchantId").asText()).isEqualTo(merchant.id().toString());
+    assertThat(posting.path("amountMinor").asLong()).isEqualTo(100);
+
+    posted(payment, operation);
+    settle();
+    assertThat(step(payment)).isEqualTo("DONE");
+    assertThat(status(payment)).isEqualTo("CAPTURED");
+  }
+
+  @Test
+  void ledgerIsAskedAgainUntilItConfirms() throws Exception {
+    UUID payment = create();
+    UUID operation = approve(payment);
+    completed(payment, operation, "CAPTURED", "APPROVED");
+    awaitStatus(payment, "CAPTURED");
+
+    makeOverdue(payment);
+    saga.askAgain(payment);
+
+    var requests = commands("ledger.commands.v1", operation, 2);
+    assertThat(requests).hasSize(2);
+    assertThat(requests.get(1).data()).isEqualTo(requests.get(0).data());
+    assertThat(status(payment)).as("a slow ledger does not hold it up").isEqualTo("CAPTURED");
+    posted(payment, operation);
+    posted(payment, operation);
+    settle();
     assertThat(step(payment)).isEqualTo("DONE");
   }
 
@@ -267,6 +297,8 @@ class SagaTest {
     assertThat(requests.get(1).data()).isEqualTo(requests.get(0).data());
     completed(payment, operation, "CAPTURED", "APPROVED");
     awaitStatus(payment, "CAPTURED");
+    posted(payment, operation);
+    settle();
     makeOverdue(payment);
     assertThat(saga.overdue(1_000)).as("nothing left to ask").doesNotContain(payment);
   }
@@ -336,6 +368,10 @@ class SagaTest {
         example("processor.operation.completed", payment, operation)
             .replace("CAPTURED", outcome)
             .replace("APPROVED", code));
+  }
+
+  private void posted(UUID payment, UUID operation) {
+    send(LEDGER, operation, example("ledger.posting.completed", payment, operation));
   }
 
   private void send(String topic, UUID key, String event) {

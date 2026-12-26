@@ -1,0 +1,215 @@
+openapi: 3.1.0
+info:
+  title: Ledger Service API
+  version: 1.0.0
+  description: >
+    For finance analysts. Captured payments are posted through events. Amounts are integers in the
+    currency's minor unit. Posted journals never change: a mistake is corrected by an adjustment.
+servers:
+  - url: http://localhost:8085
+security:
+  - operator: []
+paths:
+  /api/v1/ledger/accounts:
+    get:
+      operationId: listAccounts
+      summary: Accounts and their balances, in order of their codes
+      parameters:
+        - name: merchantId
+          in: query
+          schema: { $ref: '#/components/schemas/MerchantId' }
+        - name: after
+          in: query
+          description: The last code of the previous page
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Accounts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Accounts' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/ledger/journals:
+    get:
+      operationId: listJournals
+      summary: Every journal of one payment, oldest first
+      parameters:
+        - name: paymentId
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/PaymentId' }
+      responses:
+        '200':
+          description: Journals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Journals' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/ledger/adjustments/{operationId}:
+    put:
+      operationId: postAdjustment
+      summary: Post a balanced correction
+      description: >
+        The caller chooses the operation ID. Repeating the request returns the first journal, and
+        other entries under the same ID conflict.
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdjustmentRequest' }
+      responses:
+        '200':
+          description: The posted journal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Journal' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /api/v1/ledger/check:
+    get:
+      operationId: checkLedger
+      summary: Compare every journal and every stored balance
+      responses:
+        '200':
+          description: The result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Check' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/ledger/balances/rebuild:
+    post:
+      operationId: rebuildBalances
+      summary: Work all balances out again from the journals
+      responses:
+        '200':
+          description: What was wrong before
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Check' }
+        '401': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    operator: { type: http, scheme: basic }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    PaymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+    MerchantId: { type: string, pattern: '^mer_[0-9A-HJKMNP-TV-Z]{26}$' }
+    CurrencyCode: { type: string, enum: [INR, USD, EUR, GBP, JPY] }
+    Accounts:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, name, type, currency, balance]
+            properties:
+              code: { type: string }
+              name: { type: string }
+              type: { type: string, enum: [ASSET, LIABILITY] }
+              merchantId: { $ref: '#/components/schemas/MerchantId' }
+              currency: { $ref: '#/components/schemas/CurrencyCode' }
+              balance:
+                type: integer
+                format: int64
+                description: Positive when an asset is owed to us, or when we owe a liability
+    Journals:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Journal' } }
+    Journal:
+      type: object
+      additionalProperties: false
+      required: [journalId, operationId, type, description, lines, postedBy, postedAt]
+      properties:
+        journalId: { type: string, format: uuid }
+        operationId: { type: string, format: uuid }
+        type: { type: string, enum: [PAYMENT_CAPTURE, ADJUSTMENT] }
+        paymentId: { $ref: '#/components/schemas/PaymentId' }
+        description: { type: string }
+        lines:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [account, currency, debit, credit]
+            properties:
+              account: { type: string }
+              currency: { $ref: '#/components/schemas/CurrencyCode' }
+              debit: { type: integer, format: int64, minimum: 0 }
+              credit: { type: integer, format: int64, minimum: 0 }
+        postedBy: { type: string }
+        postedAt: { type: string, format: date-time }
+    AdjustmentRequest:
+      type: object
+      additionalProperties: false
+      required: [description, entries]
+      properties:
+        paymentId: { $ref: '#/components/schemas/PaymentId' }
+        description: { type: string, minLength: 1, maxLength: 240 }
+        entries:
+          type: array
+          minItems: 2
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [account, side, amount]
+            properties:
+              account: { type: string, maxLength: 80 }
+              side: { type: string, enum: [DEBIT, CREDIT] }
+              amount: { type: integer, format: int64, minimum: 1 }
+    Check:
+      type: object
+      additionalProperties: false
+      required: [passed, unbalancedJournals, wrongBalances]
+      properties:
+        passed: { type: boolean }
+        unbalancedJournals: { type: integer }
+        wrongBalances: { type: integer }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code:
+          type: string
+          description: >
+            Stable and machine-readable. Ledger rules: JOURNAL_UNBALANCED, INVALID_JOURNAL,
+            ACCOUNT_NOT_FOUND, OPERATION_CONFLICT. General codes are the same as in the other services.
+        correlationId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }

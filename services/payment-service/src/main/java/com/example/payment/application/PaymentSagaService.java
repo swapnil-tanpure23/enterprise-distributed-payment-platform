@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Takes each payment through risk evaluation and the provider.
+ * Takes each payment through risk evaluation, the provider and the ledger.
  *
  * <p>All progress is in the database. Every step is one transaction that records the answer, moves
  * the payment and stores the next request, so a restart at any point loses nothing. Answers can
@@ -157,20 +157,43 @@ public class PaymentSagaService {
       return;
     }
     Instant now = now();
-    Step next = Step.DONE;
     switch (result.outcome()) {
-      case CAPTURED -> payment.capture(result.providerReference(), now);
+      case CAPTURED -> {
+        payment.capture(result.providerReference(), now);
+        payments.update(payment);
+        UUID operationId = result.operationId();
+        sagas.update(waiting(payment.id(), Step.LEDGER_POSTING, operationId, 1, now), now);
+        events.requestLedgerPosting(payment, operationId, eventId);
+      }
       case DECLINED, FAILED -> {
         payment.declineByProvider(result.providerReference(), result.providerResponseCode(), now);
+        payments.update(payment);
         releaseDailyUsage(payment);
+        finish(payment, Step.DONE, now);
       }
       case UNRESOLVED -> {
         payment.requireManualReview(now);
-        next = Step.MANUAL_RESOLUTION;
+        payments.update(payment);
+        finish(payment, Step.MANUAL_RESOLUTION, now);
       }
     }
-    payments.update(payment);
-    finish(payment, next, now);
+  }
+
+  /** The payment has been captured all along. Only now does the platform's own record agree. */
+  @Transactional
+  public void ledgerPosted(UUID eventId, UUID paymentId, UUID operationId) {
+    if (!inbox.markProcessed(CONSUMER, eventId)) {
+      return;
+    }
+    Payment payment = lock(paymentId);
+    checkOperation(paymentId, operationId);
+    switch (saga(paymentId).step()) {
+      case LEDGER_POSTING -> finish(payment, Step.DONE, now());
+      case DONE -> ignore("repeated ledger posting", payment);
+      default ->
+          throw new IllegalStateException(
+              "The ledger posted payment " + paymentId + ", which is not captured");
+    }
   }
 
   @Transactional(readOnly = true)
@@ -190,6 +213,7 @@ public class PaymentSagaService {
     switch (saga.step()) {
       case RISK_EVALUATION -> events.requestRiskEvaluation(payment);
       case PROVIDER_OPERATION -> events.requestCharge(payment, saga.operationId(), null);
+      case LEDGER_POSTING -> events.requestLedgerPosting(payment, saga.operationId(), null);
       default -> throw new IllegalStateException("Nothing to ask for in step " + saga.step());
     }
     int requests = saga.requestsSent() + 1;
