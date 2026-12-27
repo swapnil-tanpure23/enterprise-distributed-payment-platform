@@ -20,6 +20,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -106,6 +107,10 @@ class OperationTest {
     assertThat(result.path("outcome").asText()).isEqualTo(outcome);
     assertThat(result.path("providerResponseCode").asText()).isEqualTo(code);
     assertThat(result.path("paymentId").asText()).isEqualTo(charge.paymentId().toString());
+    assertThat(result.path("amountMinor").asLong()).isEqualTo(12_550);
+    assertThat(result.path("currency").asText()).isEqualTo("INR");
+    assertThat(Instant.parse(result.path("requestedAt").asText()))
+        .isBefore(Instant.parse(result.path("completedAt").asText()));
     assertThat(PROVIDER.submissions(charge.idempotencyKey())).isEqualTo(submissions);
     var atProvider = PROVIDER.executed(charge.idempotencyKey());
     assertThat(atProvider != null).isEqualTo(executed);
@@ -167,6 +172,69 @@ class OperationTest {
     assertThat(PROVIDER.submissions(refund.idempotencyKey())).isEqualTo(1);
   }
 
+  // --- Resolutions from settlement files ---
+
+  @Test
+  void confirmedOutcomeReplacesAnUnresolvedOne() {
+    Operation charge = charge("tok_test_unresolvable");
+    send(charge);
+    events(charge, 2);
+    String reference = PROVIDER.executed(charge.idempotencyKey()).reference();
+
+    resolve(charge, "CAPTURED", reference, 12_550);
+    resolve(charge, "CAPTURED", reference, 12_550); // Asked twice, answered twice.
+
+    List<EventEnvelope> events = events(charge, 4);
+    assertThat(events).hasSize(4);
+    JsonNode result = events.get(2).data();
+    assertThat(result.path("outcome").asText()).isEqualTo("CAPTURED");
+    assertThat(result.path("providerReference").asText()).isEqualTo(reference);
+    assertThat(result.path("providerResponseCode").asText()).isEqualTo("CONFIRMED_BY_SETTLEMENT");
+    assertThat(events.get(3).data()).isEqualTo(result);
+    assertThat(PROVIDER.submissions(charge.idempotencyKey())).isEqualTo(1);
+  }
+
+  @Test
+  void operationTheProviderNeverExecutedFails() {
+    Operation refund = refund(captured("tok_test_refund_unresolvable"), 5_000);
+    send(refund);
+    events(refund, 2);
+
+    resolve(refund, "FAILED", null, 5_000);
+
+    JsonNode result = events(refund, 3).getLast().data();
+    assertThat(result.path("outcome").asText()).isEqualTo("FAILED");
+    assertThat(result.path("operationType").asText()).isEqualTo("REFUND");
+    assertThat(result.path("providerResponseCode").asText()).isEqualTo("NOT_EXECUTED");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // token, outcome, reference, amount
+    "tok_test_unresolvable,  CAPTURED, sim_1, 12551", // another amount
+    "tok_test_unresolvable,  REFUNDED, sim_1, 12550", // a refund of a charge
+    "tok_test_visa_approved, FAILED,   ,      12550", // known to have succeeded
+    "tok_test_visa_declined, CAPTURED, sim_1, 12550", // known to have been declined
+  })
+  void resolutionThatContradictsTheOperationIsSetAside(
+      String token, String outcome, String reference, long amount) {
+    Operation charge = charge(token);
+    send(charge);
+    events(charge, 1);
+    await().until(() -> !List.of("UNKNOWN", "IN_FLIGHT").contains(status(charge)));
+    String before = status(charge);
+
+    resolve(charge, outcome, reference, amount);
+
+    assertThat(
+            TestKafka.read(
+                "processor.commands.v1.processor-adapter.operations.dlq",
+                1,
+                m -> charge.operationId().toString().equals(m.key())))
+        .hasSize(1);
+    assertThat(status(charge)).isEqualTo(before);
+  }
+
   @Test
   void crashDuringASubmissionDoesNotChargeTwice() {
     Operation charge = charge("tok_test_visa_approved");
@@ -200,7 +268,7 @@ class OperationTest {
             charge, OperationStatus.UNKNOWN, 3, 0, true, "corr-123", null, UUID.randomUUID());
 
     operations.execute(stale);
-    assertThat(store.finish(stale, OperationStatus.FAILED, null, "PROVIDER_UNAVAILABLE")).isFalse();
+    assertThat(store.finish(stale, OperationStatus.FAILED, null, "PROVIDER_UNAVAILABLE")).isEmpty();
     assertThat(store.retryLater(stale, OperationStatus.UNKNOWN, Duration.ZERO)).isFalse();
 
     assertThat(status(charge)).isEqualTo("CAPTURED");
@@ -330,6 +398,24 @@ class OperationTest {
             "traceparent",
             ("00-" + TRACE_ID + "-00f067aa0ba902b7-01").getBytes(StandardCharsets.UTF_8));
     kafka.send(message).join();
+  }
+
+  private void resolve(Operation operation, String outcome, String reference, long amount) {
+    try (var in =
+        OperationTest.class.getResourceAsStream(
+            "/contracts/events/examples/processor.resolution.requested.v1.json")) {
+      String event =
+          new String(in.readAllBytes(), StandardCharsets.UTF_8)
+              .replace("7fda7b91-0e8f-4c0a-b71b-6f9e30d6f121", UUID.randomUUID().toString())
+              .replace("c1b0a5a2-5c0e-4a58-9a5e-3f4c5d6e7f80", operation.operationId().toString())
+              .replace("f91a8e00-7d16-4c93-a4f4-13ec5d13a202", operation.paymentId().toString())
+              .replace("CAPTURED", outcome)
+              .replace("\"sim_123\"", reference == null ? "null" : "\"" + reference + "\"")
+              .replace("12550", Long.toString(amount));
+      kafka.send("processor.commands.v1", operation.operationId().toString(), event).join();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** An overdue operation, as a worker would find it. */

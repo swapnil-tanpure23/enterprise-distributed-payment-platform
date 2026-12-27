@@ -1,0 +1,288 @@
+openapi: 3.1.0
+info:
+  title: Reconciliation Service API
+  version: 1.0.0
+  description: >
+    For finance analysts. Compares the provider's settlement files with our own records and lists the
+    differences. Files arrive in a directory, not through this API. Amounts are integers in the
+    currency's minor unit.
+servers:
+  - url: http://localhost:8087
+security:
+  - operator: []
+paths:
+  /api/v1/reconciliation/summary:
+    get:
+      operationId: getSummary
+      summary: How many operations match, and how many exceptions are open
+      responses:
+        '200':
+          description: Summary
+          content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/files:
+    get:
+      operationId: listFiles
+      summary: Imported and rejected files, newest first
+      parameters:
+        - { name: before, in: query, description: The last file ID of the previous page, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Files
+          content: { application/json: { schema: { $ref: '#/components/schemas/Files' } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/files/{fileId}:
+    parameters:
+      - { $ref: '#/components/parameters/FileId' }
+    get:
+      operationId: getReport
+      summary: What became of a file's rows
+      responses:
+        '200':
+          description: Report
+          content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/files/{fileId}/reprocess:
+    parameters:
+      - { $ref: '#/components/parameters/FileId' }
+    post:
+      operationId: reprocessFile
+      summary: Compare an imported file again
+      description: >
+        Rarely needed, because rows are compared again whenever one of our records changes. Creates no
+        rows, and leaves alone what an analyst has decided.
+      responses:
+        '200':
+          description: Report
+          content: { application/json: { schema: { $ref: '#/components/schemas/Report' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/exceptions:
+    get:
+      operationId: listExceptions
+      summary: Differences, oldest first
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ExceptionStatus' } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/Category' } }
+        - { name: after, in: query, description: The last exception ID of the previous page, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Exceptions
+          content: { application/json: { schema: { $ref: '#/components/schemas/Exceptions' } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/exceptions/{exceptionId}:
+    parameters:
+      - { $ref: '#/components/parameters/ExceptionId' }
+    get:
+      operationId: getException
+      summary: Read one exception
+      responses:
+        '200':
+          description: Exception
+          content: { application/json: { schema: { $ref: '#/components/schemas/Exception' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/reconciliation/exceptions/{exceptionId}/resolve:
+    parameters:
+      - { $ref: '#/components/parameters/ExceptionId' }
+    post:
+      operationId: resolveException
+      summary: Settle a payment or refund whose outcome was unknown
+      description: >
+        Accepts the provider's files as the answer. The operation succeeded if they list it, and never
+        happened if they do not. The exception closes by itself once that is recorded.
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '202':
+          description: Requested
+          content: { application/json: { schema: { $ref: '#/components/schemas/Exception' } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: ALREADY_CLOSED, NOTHING_TO_RESOLVE or UNEXPLAINED_ROWS
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /api/v1/reconciliation/exceptions/{exceptionId}/close:
+    parameters:
+      - { $ref: '#/components/parameters/ExceptionId' }
+    post:
+      operationId: closeException
+      summary: Close a difference that was settled elsewhere
+      requestBody: { $ref: '#/components/requestBodies/Decision' }
+      responses:
+        '200':
+          description: Closed
+          content: { application/json: { schema: { $ref: '#/components/schemas/Exception' } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: ALREADY_CLOSED or MUST_BE_RESOLVED
+          content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+components:
+  securitySchemes:
+    operator: { type: http, scheme: basic }
+  parameters:
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+    FileId: { name: fileId, in: path, required: true, schema: { type: string, format: uuid } }
+    ExceptionId: { name: exceptionId, in: path, required: true, schema: { type: integer, format: int64 } }
+  requestBodies:
+    Decision:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/Decision' } } }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    PaymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+    RefundId: { type: string, pattern: '^ref_[0-9A-HJKMNP-TV-Z]{26}$' }
+    CurrencyCode: { type: string, enum: [INR, USD, EUR, GBP, JPY] }
+    ExceptionStatus:
+      type: string
+      enum: [OPEN, RESOLVING, CLOSED]
+      description: RESOLVING waits for the outcome to be recorded.
+    Category:
+      type: string
+      enum:
+        - MISSING_INTERNAL
+        - MISSING_PROVIDER
+        - AMOUNT_MISMATCH
+        - STATUS_MISMATCH
+        - REFERENCE_MISMATCH
+        - DATE_MISMATCH
+        - UNRESOLVED
+        - DUPLICATE_PROVIDER_ROW
+        - INVALID_ROW
+    Counts:
+      type: object
+      additionalProperties: { type: integer, format: int64, minimum: 1 }
+    Summary:
+      type: object
+      additionalProperties: false
+      required: [operations, openExceptions]
+      properties:
+        operations:
+          description: By AWAITING_FILE, MATCHED, MISMATCHED, MISSING and NOT_EXPECTED
+          $ref: '#/components/schemas/Counts'
+        openExceptions:
+          description: By category
+          $ref: '#/components/schemas/Counts'
+        oldestAwaitingFile:
+          type: string
+          format: date-time
+          description: When the oldest operation completed that no file covers yet
+    Files:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/File' } }
+    File:
+      type: object
+      additionalProperties: false
+      required: [fileId, name, status, rowCount, receivedAt]
+      properties:
+        fileId: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [IMPORTED, REJECTED] }
+        rejection: { type: string }
+        periodFrom: { type: string, format: date-time }
+        periodTo: { type: string, format: date-time, description: Exclusive }
+        rowCount: { type: integer }
+        receivedAt: { type: string, format: date-time }
+    Report:
+      type: object
+      additionalProperties: false
+      required: [file, rows, totals]
+      properties:
+        file: { $ref: '#/components/schemas/File' }
+        rows:
+          description: By MATCHED, REPEATED and the categories of exceptions
+          $ref: '#/components/schemas/Counts'
+        totals:
+          type: array
+          description: What the provider reports, without repeated, duplicate and invalid rows
+          items:
+            type: object
+            additionalProperties: false
+            required: [currency, captured, refunded, net]
+            properties:
+              currency: { $ref: '#/components/schemas/CurrencyCode' }
+              captured: { type: integer, format: int64 }
+              refunded: { type: integer, format: int64 }
+              net: { type: integer, format: int64 }
+    Exceptions:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Exception' } }
+    Exception:
+      type: object
+      additionalProperties: false
+      required: [exceptionId, category, status, openedAt]
+      properties:
+        exceptionId: { type: integer, format: int64 }
+        category: { $ref: '#/components/schemas/Category' }
+        reason: { type: string, description: What is wrong with an invalid row }
+        status: { $ref: '#/components/schemas/ExceptionStatus' }
+        possibleAction: { type: string, enum: [RESOLVE, CLOSE] }
+        ours:
+          type: object
+          description: Our record. Missing if we have none.
+          additionalProperties: false
+          required: [operationId, type, outcome, paymentId, amount, currency, requestedAt, completedAt]
+          properties:
+            operationId: { type: string, format: uuid }
+            type: { type: string, enum: [CHARGE, REFUND] }
+            outcome: { type: string, enum: [CAPTURED, REFUNDED, DECLINED, FAILED, UNRESOLVED] }
+            paymentId: { $ref: '#/components/schemas/PaymentId' }
+            refundId: { $ref: '#/components/schemas/RefundId' }
+            providerReference: { type: string }
+            amount: { type: integer, format: int64 }
+            currency: { $ref: '#/components/schemas/CurrencyCode' }
+            requestedAt: { type: string, format: date-time }
+            completedAt: { type: string, format: date-time }
+        providers:
+          type: object
+          description: The provider's row. Missing if no file lists the operation.
+          additionalProperties: false
+          required: [fileId, line]
+          properties:
+            fileId: { type: string, format: uuid }
+            line: { type: integer }
+            rowReference: { type: string }
+            providerReference: { type: string }
+            operationReference: { type: string }
+            status: { type: string, enum: [CAPTURED, REFUNDED] }
+            amount: { type: integer, format: int64 }
+            currency: { $ref: '#/components/schemas/CurrencyCode' }
+            occurredAt: { type: string, format: date-time }
+        openedAt: { type: string, format: date-time }
+        closedAt: { type: string, format: date-time }
+        decidedBy: { type: string, description: The analyst, or "system" if the difference disappeared }
+        note: { type: string }
+    Decision:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note: { type: string, minLength: 1, maxLength: 500 }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        correlationId: { type: string }

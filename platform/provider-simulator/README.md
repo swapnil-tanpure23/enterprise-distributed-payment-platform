@@ -11,6 +11,7 @@ moves no money and accepts test tokens only.
 | `GET /v1/charges/{idempotencyKey}` | The same body, or `404` if the key was never executed |
 | `POST /v1/refunds` with `Idempotency-Key` and `{amountMinor, currency, chargeReference}` | The same, where `status` is `REFUNDED` or `DECLINED` |
 | `GET /v1/refunds/{idempotencyKey}` | The same body, or `404` if the key was never executed |
+| `GET /v1/settlements?from=...&to=...` | A settlement file for a past period, with ISO 8601 times in UTC. The end is exclusive. |
 | `GET /v1/stats` | How many charges and refunds were executed |
 
 What it promises, and the Processor Adapter relies on:
@@ -19,7 +20,21 @@ What it promises, and the Processor Adapter relies on:
 - `503` means the operation was not executed and may be tried again.
 - `409` means the key was already used for a different operation.
 - Refunds never exceed their charge. One that would is declined with `EXCEEDS_CHARGE`.
+- A settlement file lists every charge and refund that moved money in its period, and no declined ones.
 - Anything else, including silence, promises nothing.
+
+## Settlement file
+
+```
+settlement,1,simulator,2026-12-27T00:00:00Z,2026-12-28T00:00:00Z
+row_reference,provider_reference,operation_id,status,amount_minor,currency,occurred_at
+stl_123,sim_123,c1b0a5a2-5c0e-4a58-9a5e-3f4c5d6e7f80,CAPTURED,12550,INR,2026-12-27T10:15:30Z
+end,1
+```
+
+`operation_id` is the idempotency key. `status` is `CAPTURED` or `REFUNDED`, and the amount is always
+positive. Fields contain no commas or quotes. The last line counts the rows, which shows that the file
+is complete.
 
 ## Test tokens
 

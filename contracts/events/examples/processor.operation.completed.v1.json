@@ -15,6 +15,11 @@
     "paymentId": "f91a8e00-7d16-4c93-a4f4-13ec5d13a202",
     "outcome": "CAPTURED",
     "providerReference": "sim_123",
-    "providerResponseCode": "APPROVED"
+    "providerResponseCode": "APPROVED",
+    "operationType": "CHARGE",
+    "amountMinor": 12550,
+    "currency": "INR",
+    "requestedAt": "2026-12-24T12:00:46Z",
+    "completedAt": "2026-12-24T12:00:48Z"
   }
 }

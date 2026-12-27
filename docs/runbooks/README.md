@@ -48,7 +48,7 @@ compare it with `payment_state_transitions`. Do not edit the payment row by hand
   consumer.
 - **Check:** readiness of the consumer at `/actuator/health/readiness`: Payment Service on `:9082`, Risk
   Service on `:9083`, Processor Adapter on `:9084`, Ledger Service on `:9085`, Notification Service on
-  `:9086`. While its database is down it retries the same message on purpose and catches up by itself.
+  `:9086`, Reconciliation Service on `:9087`. While its database is down it retries the same message on purpose and catches up by itself.
 
 ## Payments are stuck: `saga_stuck` is above 0
 
@@ -76,9 +76,9 @@ number jumped, look at the reason codes first: a new rule set may be too strict.
 ## An outcome could not be found out: `saga_awaiting_resolution` is above 0
 
 - **Impact:** the customer may have been charged for a payment that is not captured.
-- **Check:** ask the provider about `provider_idempotency_key` from `provider_operations`.
-- **Recover:** there is no tool yet. Record the provider's answer and keep the payment as it is until
-  Phase 6 adds a safe correction. Do not edit the payment, and do not send the charge again.
+- **Recover:** wait for the settlement file of that time, then see "Reconciliation exceptions" below. The
+  exception is `UNRESOLVED` if the provider charged the customer, or else `MISSING_PROVIDER`.
+- **Never** edit the payment or send the charge again.
 
 ## Refunds are stuck: `refund_stuck` is above 0
 
@@ -99,9 +99,7 @@ number jumped, look at the reason codes first: a new rule set may be too strict.
 ## A refund's outcome could not be found out: `refund_awaiting_resolution` is above 0
 
 - **Impact:** the customer may or may not have the money. The amount stays set aside.
-- **Check:** ask the provider about the refund ID, which is its idempotency key.
-- **Recover:** there is no tool yet. Record the provider's answer and leave the refund as it is until
-  Phase 6 adds a safe correction. Do not ask the merchant to refund again.
+- **Recover:** as for payments, above. Do not ask the merchant to refund again.
 
 ## Webhooks are late: `webhook_overdue_seconds` keeps rising
 
@@ -158,3 +156,38 @@ The check runs every 5 minutes. `GET /api/v1/ledger/check` runs it at once.
   two amounts is wrong. Compare the payment with `GET /api/v1/ledger/journals?paymentId=...`, and
   correct a wrong journal with `PUT /api/v1/ledger/adjustments/{operationId}`, using a new ID.
 - **Anything else:** fix the cause. Payment Service asks again by itself, so no replay is needed.
+
+## Reconciliation exceptions: `reconciliation_exceptions_open` is above 0
+
+- **Impact:** the provider and we disagree about these operations, or about one of them.
+- **Look:** `GET /api/v1/reconciliation/exceptions?status=OPEN` shows both sides and the possible action. If
+  the number jumped, look at the file's report first: one bad file may explain all of them.
+
+| Category | What to do |
+|---|---|
+| `UNRESOLVED` | Check both sides, then `resolve`. The payment or refund succeeds. |
+| `MISSING_PROVIDER`, outcome `UNRESOLVED` | Ask the provider, then `resolve`. The payment or refund is declined. |
+| `MISSING_PROVIDER`, other outcomes | We recorded money that the provider did not move. Ask for a corrected file. |
+| `MISSING_INTERNAL` | The provider moved money that we do not know. Check `processor.events.v1.reconciliation-service.operations.dlq` and the outbox of Processor Adapter first. |
+| `AMOUNT_MISMATCH`, `STATUS_MISMATCH`, `REFERENCE_MISMATCH`, `DATE_MISMATCH` | Clarify it with the provider. If we were wrong, post a ledger adjustment. Then `close`. If the provider sent a corrected row, it is compared at once. |
+| `DUPLICATE_PROVIDER_ROW` | If it corrects a mismatch, close that one first. Otherwise check that the provider did not move the money twice, then `close`. |
+| `INVALID_ROW` | Read the line in the file under `processed`. Report it to the provider, then `close`. |
+
+- **`UNEXPLAINED_ROWS`:** an invalid or unknown row from the same time could be this operation. Clarify and
+  close those first.
+- **`RESOLVING` does not end:** `reconciliation_exceptions_resolving` stays above 0. Check Processor Adapter
+  and `processor.commands.v1.processor-adapter.operations.dlq`, then call `resolve` again.
+
+## A settlement file was rejected: `reconciliation_files_total{result="REJECTED"}` rises
+
+- **Impact:** nothing from the file was stored.
+- **Check:** `rejection` in `GET /api/v1/reconciliation/files`. The file itself is in `rejected`.
+- **Recover:** ask the provider for the file again. Do not repair it by hand: it is evidence.
+
+## No settlement file arrives: `reconciliation_awaiting_file_seconds` keeps rising
+
+- **Impact:** differences and unknown outcomes stay undiscovered.
+- **Check:** whether files wait in `input`. If so, look for `Cannot import a settlement file now` in the log
+  of Reconciliation Service. Files that do not end in `.csv` are ignored.
+- **A gap between files:** operations at the edge wait until files cover all of their time. Import the
+  missing period.

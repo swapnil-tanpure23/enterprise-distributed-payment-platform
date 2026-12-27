@@ -29,7 +29,10 @@ Each has a default, so work can continue without an answer.
 | Does a refund free up the merchant's daily limit? | No | Now |
 | May every API key refund and replay webhooks, or are scopes needed? | Every key of the merchant may | Before real use |
 | Should an endpoint that keeps failing be switched off? | No | Before real use |
-| What is the layout of the settlement file? | A CSV we define | Phase 6 |
+| What is the layout of a real provider's settlement file? | Our own CSV, see the simulator README | A real provider |
+| May the files settle an unknown outcome without a person? | No, a finance analyst confirms each one | Before real use |
+| How far may the provider's clock and ours differ? | 5 minutes | Before real use |
+| How long are settlement files kept? | Forever, nothing deletes them | Phase 7 |
 
 ## Work no blueprint phase includes
 

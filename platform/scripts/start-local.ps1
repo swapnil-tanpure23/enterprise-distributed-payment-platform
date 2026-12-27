@@ -20,7 +20,7 @@ if (Test-Path $pidFile) {
     throw 'Already started. Run platform\scripts\stop-local.ps1 first.'
 }
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 8085, 8086, 9081, 9082, 9083, 9084, 9085, 9086 } |
+    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 8085, 8086, 8087, 9081, 9082, 9083, 9084, 9085, 9086, 9087 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "These ports are in use: $($busy -join ', ')" }
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -50,7 +50,7 @@ $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
 foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'RISK_DB_PASSWORD',
     'PROCESSOR_DB_PASSWORD', 'LEDGER_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD',
     'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD', 'FINANCE_ANALYST_PASSWORD',
-    'NOTIFICATION_DB_PASSWORD', 'NOTIFICATION_SERVICE_PASSWORD') {
+    'NOTIFICATION_DB_PASSWORD', 'NOTIFICATION_SERVICE_PASSWORD', 'RECONCILIATION_DB_PASSWORD') {
     if (-not $secrets.$name) {
         $bytes = New-Object byte[] 24
         $generator.GetBytes($bytes)
@@ -110,15 +110,16 @@ function Test-Announced([string]$name) {
 }
 
 $database = Start-Jar 'local-db' 'platform\local-db\target\local-db.jar' 64 @{
-    LOCAL_DB_DATA_DIR        = Join-Path $local 'postgres'
-    LOCAL_DB_PORT            = "$databasePort"
-    LOCAL_DB_STOP_FILE       = Join-Path $local 'stop-db'
-    MERCHANT_DB_PASSWORD     = $secrets.MERCHANT_DB_PASSWORD
-    PAYMENT_DB_PASSWORD      = $secrets.PAYMENT_DB_PASSWORD
-    RISK_DB_PASSWORD         = $secrets.RISK_DB_PASSWORD
-    PROCESSOR_DB_PASSWORD    = $secrets.PROCESSOR_DB_PASSWORD
-    LEDGER_DB_PASSWORD       = $secrets.LEDGER_DB_PASSWORD
-    NOTIFICATION_DB_PASSWORD = $secrets.NOTIFICATION_DB_PASSWORD
+    LOCAL_DB_DATA_DIR          = Join-Path $local 'postgres'
+    LOCAL_DB_PORT              = "$databasePort"
+    LOCAL_DB_STOP_FILE         = Join-Path $local 'stop-db'
+    MERCHANT_DB_PASSWORD       = $secrets.MERCHANT_DB_PASSWORD
+    PAYMENT_DB_PASSWORD        = $secrets.PAYMENT_DB_PASSWORD
+    RISK_DB_PASSWORD           = $secrets.RISK_DB_PASSWORD
+    PROCESSOR_DB_PASSWORD      = $secrets.PROCESSOR_DB_PASSWORD
+    LEDGER_DB_PASSWORD         = $secrets.LEDGER_DB_PASSWORD
+    NOTIFICATION_DB_PASSWORD   = $secrets.NOTIFICATION_DB_PASSWORD
+    RECONCILIATION_DB_PASSWORD = $secrets.RECONCILIATION_DB_PASSWORD
 }
 $kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 192 @{
     LOCAL_KAFKA_DATA_DIR    = Join-Path $local 'kafka'
@@ -194,10 +195,23 @@ $notification = Start-Jar 'notification-service' 'services\notification-service\
     WEBHOOK_ALLOW_INSECURE_TARGETS = 'true'
     WEBHOOK_INITIAL_BACKOFF        = '1s'
 }
+$reconciliation = Start-Jar 'reconciliation-service' 'services\reconciliation-service\target\reconciliation-service.jar' 160 @{
+    RECONCILIATION_DB_URL          = "jdbc:postgresql://localhost:$databasePort/reconciliation"
+    RECONCILIATION_DB_USERNAME     = 'reconciliation'
+    RECONCILIATION_DB_PASSWORD     = $secrets.RECONCILIATION_DB_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS        = "127.0.0.1:$kafkaPort"
+    KAFKA_SESSION_TIMEOUT_MS       = $sessionTimeout
+    FINANCE_ANALYST_PASSWORD       = $secrets.FINANCE_ANALYST_PASSWORD
+    RECONCILIATION_FILES_DIRECTORY = Join-Path $local 'reconciliation'
+    RECONCILIATION_POLL_INTERVAL   = '1s'
+    # Everything runs on one clock here, so files can be imported soon after a payment.
+    RECONCILIATION_CLOCK_TOLERANCE = '1s'
+}
 Wait-Until 'merchant-service' $merchant { Test-Ready 9081 }
 Wait-Until 'payment-service' $payment { Test-Ready 9082 }
 Wait-Until 'risk-service' $risk { Test-Ready 9083 }
 Wait-Until 'processor-adapter' $processor { Test-Ready 9084 }
 Wait-Until 'ledger-service' $ledger { Test-Ready 9085 }
 Wait-Until 'notification-service' $notification { Test-Ready 9086 }
-Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083   Ledger API: http://localhost:8085   Webhook API: http://localhost:8086'
+Wait-Until 'reconciliation-service' $reconciliation { Test-Ready 9087 }
+Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083   Ledger API: http://localhost:8085   Webhook API: http://localhost:8086   Reconciliation API: http://localhost:8087'

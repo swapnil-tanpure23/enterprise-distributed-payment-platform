@@ -7,8 +7,9 @@ flowchart LR
     merchant([Merchant system]) -->|payments| platform[Payment platform]
     operator([Platform operators]) -->|merchants, limits, keys| platform
     analyst([Risk analysts]) -->|reviews, risk levels| platform
-    finance([Finance analysts]) -->|balances, corrections| platform
+    finance([Finance analysts]) -->|balances, corrections, differences| platform
     platform -->|charges, refunds| provider[Provider simulator]
+    provider -->|settlement files| platform
     platform -->|signed webhooks| webhook[Merchant webhook endpoint]
 ```
 
@@ -38,7 +39,11 @@ flowchart TB
     notification -->|verify API key| merchant
     notification --> ndb[(Notification DB)]
     notification -->|HTTPS| webhook([Merchant webhook endpoint])
-    s3[(S3)] -.-> reconciliation[Reconciliation Service]
+    kafka <-->|operation results, resolutions| reconciliation[Reconciliation Service]
+    finance --> reconciliation
+    reconciliation --> cdb[(Reconciliation DB)]
+    files[(Settlement files)] --> reconciliation
+    files -.-|Phase 7| s3[(S3)]
 ```
 
 ## Creating a payment
@@ -106,7 +111,7 @@ sequenceDiagram
 | `UNKNOWN` | May have been executed | Look it up. Submit again, with the same key, only if the provider does not know it. |
 | `CAPTURED`, `REFUNDED`, `DECLINED` | The provider's verdict | None |
 | `FAILED` | Certainly not executed, and tries ran out | None |
-| `UNRESOLVED` | Lookups ran out | A person decides |
+| `UNRESOLVED` | Lookups ran out | Reconciliation shows what happened, and a finance analyst confirms it |
 
 Only a refused connection or the provider's documented "not executed" answer counts as certain.
 Timeouts, broken connections and any other answer are ambiguous. Each claim raises the row's
@@ -172,6 +177,64 @@ A refund posts the same two lines the other way round.
 
 The accounts are an illustration, not reviewed accounting policy. There are no fees or payouts.
 
+## Reconciliation
+
+The provider's settlement file lists every charge and refund that moved money in a period.
+Reconciliation Service compares it with its own copy of our operations, which it builds from
+`processor.operation.completed`.
+
+```mermaid
+sequenceDiagram
+    participant F as Settlement files
+    participant C as Reconciliation Service
+    participant A as Processor Adapter
+    participant P as Payment Service
+    A->>C: processor.operation.completed
+    F->>C: File, imported in one transaction
+    C->>C: Match every row or open an exception
+    opt Outcome was unknown, and an analyst confirms it
+        C->>A: processor.resolution.requested
+        A->>P: processor.operation.completed
+        A->>C: processor.operation.completed
+    end
+```
+
+Every row ends as one of these. All but the first two open an exception.
+
+| Result | Meaning |
+|---|---|
+| `MATCHED` | References, kind, amount, currency and time agree |
+| `REPEATED` | An earlier file had the identical row. Files may overlap. |
+| `MISSING_INTERNAL` | We know no such operation |
+| `AMOUNT_MISMATCH` | Another amount or currency |
+| `STATUS_MISMATCH` | We believe it ended differently, or it is a refund instead of a charge |
+| `REFERENCE_MISMATCH` | The provider's reference and our operation ID do not belong together |
+| `DATE_MISMATCH` | It cannot have happened at that time |
+| `UNRESOLVED` | We never found out the outcome, and this row answers it |
+| `DUPLICATE_PROVIDER_ROW` | The same transaction again, or a reused row name with other content |
+| `INVALID_ROW` | The row breaks the format |
+
+`MISSING_PROVIDER` is the opposite case: we know of an operation that no file lists. It is reported only
+once files cover all the time in which it can have happened.
+
+- **Files:** the checksum decides whether a file is new, not its name. A file that may be incomplete, or
+  whose period is not over, is rejected as a whole. The file is moved after the commit, so a crash in
+  between only leads to a repeat, which the checksum reveals.
+- **Order:** rows are compared again whenever our side changes, and exceptions close by themselves once
+  their reason is gone. Imports and events take turns, so they cannot miss each other.
+- **Resolving:** the analyst accepts what the files show. If they list the operation, it succeeded. If
+  they cover its time without listing it, it never happened. The adapter refuses anything that does not
+  fit the operation or contradicts a known outcome. The payment, daily limit, ledger and webhooks then
+  follow the usual way.
+- **Never by absence alone:** while invalid or unknown rows from the same time are open, an operation
+  cannot be declared as never executed. One of those rows could be it.
+- **Closing:** other differences are settled outside the platform and closed with a note. If the reason
+  changes later, the exception opens again. A corrected row counts as a duplicate until the mismatch it
+  corrects is closed. Then it takes its place. Every decision is kept.
+
+Reconciliation never changes payments or the ledger itself. An analyst corrects the ledger with an
+adjustment.
+
 ## Risk evaluation
 
 One transaction counts the payment, applies the active rule set and stores the decision with its
@@ -211,10 +274,13 @@ offset, the event ID, an error category, and the first and last failure times.
 | Notification Service dies while sending | After 60 seconds the delivery is sent again, with the same ID. |
 | Risk Service or Processor Adapter is down | Payments wait. The requests are in Kafka and are handled after the restart. |
 | Payment Service is killed during a saga | After the restart it handles waiting answers and asks again for missing ones. |
+| Reconciliation Service is down | Payments and refunds are unaffected. Files and events wait for the restart. |
+| A settlement file is late | Operations stay `AWAITING_FILE`, and `reconciliation_awaiting_file_seconds` rises. |
+| A settlement file is cut off or sent twice | A cut-off file is rejected. A repeat changes nothing. |
 | The provider refuses or cannot be reached | 6 tries, then the payment is declined with `PROVIDER_UNAVAILABLE`. |
 | The provider executed the charge but the answer is lost | `PROCESSING_UNKNOWN`, then the result of the lookup. |
 | Processor Adapter dies during a provider call | Within 30 seconds of restarting it looks the charge up. |
-| The outcome cannot be found out | After 10 lookups: `FAILED_REQUIRES_REVIEW`. A payment keeps counting towards the daily limit. A refund's amount stays set aside. |
+| The outcome cannot be found out | After 10 lookups: `FAILED_REQUIRES_REVIEW`. A payment keeps counting towards the daily limit. A refund's amount stays set aside. Reconciliation then provides the way out. |
 | The relay dies after Kafka acknowledged | Its lease expires within 60 seconds and the event is published again. Consumers discard the repeat. |
 | A consumer dies after its database commit | The message is delivered again and the inbox discards it. |
 | A consumer is killed | Kafka notices after 45 seconds and gives its partitions to another. |
@@ -230,7 +296,14 @@ offset, the event ID, an error category, and the first and last failure times.
   measure that.
 - The ledger check reads every journal, so its cost grows with the ledger.
 - One finance analyst can post an adjustment alone. There is no second approval.
-- `FAILED_REQUIRES_REVIEW` has no way out yet, for payments and refunds. Phase 6 reconciliation will provide one.
+- Settlement files are read from a directory. The S3 bucket comes with Phase 7.
+- Operations that ended before Phase 6 are not reconciled, because their events lack amount and times. A
+  row about one is reported as `MISSING_INTERNAL`.
+- An unresolved operation whose row has another amount, kind or time cannot be resolved with `resolve`.
+  It needs a corrected file from the provider first.
+- Events and decisions wait while a file is imported. On the development machine that took about 40
+  seconds for 100,000 rows. Files over 20 MB are rejected.
+- One finance analyst can resolve an outcome alone.
 - A payment cancelled during review stays in the analyst's list. Deciding on it has no effect.
 - Idempotency records, published outbox rows and inbox entries are never deleted yet. Inbox entries
   must outlive the longest possible replay. See ADR 0013.

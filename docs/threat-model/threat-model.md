@@ -1,9 +1,10 @@
-# Threat model (Phases 1 to 5)
+# Threat model (Phases 1 to 6)
 
-Assets: payment records, merchant API keys, operator access, the audit log, the ledger, webhook signing secrets. No card data is held.
+Assets: payment records, merchant API keys, operator access, the audit log, the ledger, settlement files, webhook signing secrets. No card data is held.
 
-Trust boundaries: internet to Payment and Notification Service, operators to Merchant Service, analysts to Risk
-and Ledger Service, service to service, service to database, services to Kafka, Processor Adapter to provider,
+Trust boundaries: internet to Payment and Notification Service, operators to Merchant Service, analysts to Risk,
+Ledger and Reconciliation Service, service to service, service to database, services to Kafka, Processor Adapter to provider,
+provider files to Reconciliation Service,
 Notification Service to merchant servers.
 
 | Threat | Control today | Still open |
@@ -41,3 +42,8 @@ Notification Service to merchant servers.
 | Refunds exceed the payment, or repeat | Payment row lock, a check constraint, and an idempotency key at every step | |
 | Stolen API key refunds payments | Refunds only return money to the original payment. Each records the key that asked. | Scopes per key; an alert on unusual refunds |
 | Unauthorized or denied webhook replay | Own deliveries only, with an append-only audit row that names the key | |
+| Forged settlement file turns unpaid payments into paid ones | Files alone change nothing: an analyst has to confirm each outcome, and only unknown ones can change | Files are not signed. Write access to the bucket in Phase 7 |
+| Incomplete file makes real payments look unpaid | Row count at the end, whole periods only, and no conclusion while rows are unexplained | |
+| Hostile file content | Size limit, strict characters and lengths. Invalid content is not stored, logged or shown. | |
+| Analyst resolves or closes a difference wrongly, or denies it | Only outcomes that the files show. Append-only decisions with name, time and note. | A second approval; one shared `finance-analyst` login until OIDC |
+| Card data arrives in a settlement file | The format has no field for it | A number placed in a reference |

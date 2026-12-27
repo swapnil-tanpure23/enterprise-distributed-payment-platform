@@ -257,8 +257,9 @@ components:
           type: string
           pattern: '^[A-Z][A-Z0-9_]{0,79}$'
           description: >
-            Present on declined payments. RISK_DECLINED, PROVIDER_UNAVAILABLE, or the provider's
-            code such as INSUFFICIENT_FUNDS.
+            Present on declined payments. RISK_DECLINED, PROVIDER_UNAVAILABLE, NOT_EXECUTED if
+            reconciliation showed that the provider never charged it, or the provider's code such as
+            INSUFFICIENT_FUNDS.
         amount: { type: integer, format: int64, minimum: 1 }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
         refundedAmount:

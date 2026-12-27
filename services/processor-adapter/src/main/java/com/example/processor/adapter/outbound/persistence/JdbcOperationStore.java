@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -63,16 +64,7 @@ class JdbcOperationStore implements OperationStore {
             WHERE internal_operation_id = :id AND next_attempt_at IS NULL
             """)
         .param("id", operationId)
-        .query(
-            (rs, row) ->
-                new Finished(
-                    operationId,
-                    rs.getObject("payment_id", UUID.class),
-                    Operation.Type.valueOf(rs.getString("operation_type")),
-                    OperationStatus.valueOf(rs.getString("status")),
-                    rs.getString("provider_reference"),
-                    rs.getString("response_code"),
-                    rs.getLong("version")))
+        .query(JdbcOperationStore::mapFinished)
         .optional();
   }
 
@@ -125,22 +117,58 @@ class JdbcOperationStore implements OperationStore {
   }
 
   @Override
-  public boolean finish(Claimed claim, OperationStatus status, String reference, String code) {
+  public Optional<Finished> finish(
+      Claimed claim, OperationStatus status, String reference, String code) {
     return jdbc.sql(
-                """
-                UPDATE provider_operations
-                SET status = :status, provider_reference = :reference, response_code = :code,
-                    next_attempt_at = NULL, updated_at = now()
-                WHERE internal_operation_id = :id AND version = :version
-                  AND next_attempt_at IS NOT NULL
-                """)
-            .param("status", status.name())
-            .param("reference", reference)
-            .param("code", code)
-            .param("id", claim.operation().operationId())
-            .param("version", claim.version())
-            .update()
-        == 1;
+            """
+            UPDATE provider_operations
+            SET status = :status, provider_reference = :reference, response_code = :code,
+                next_attempt_at = NULL, updated_at = now()
+            WHERE internal_operation_id = :id AND version = :version
+              AND next_attempt_at IS NOT NULL
+            RETURNING *
+            """)
+        .param("status", status.name())
+        .param("reference", reference)
+        .param("code", code)
+        .param("id", claim.operation().operationId())
+        .param("version", claim.version())
+        .query(JdbcOperationStore::mapFinished)
+        .optional();
+  }
+
+  @Override
+  public Optional<Finished> resolve(
+      UUID operationId, OperationStatus status, String reference, String code) {
+    return jdbc.sql(
+            """
+            UPDATE provider_operations
+            SET status = :status, provider_reference = :reference, response_code = :code,
+                version = version + 1, updated_at = now()
+            WHERE internal_operation_id = :id AND status = 'UNRESOLVED'
+            RETURNING *
+            """)
+        .param("status", status.name())
+        .param("reference", reference)
+        .param("code", code)
+        .param("id", operationId)
+        .query(JdbcOperationStore::mapFinished)
+        .optional();
+  }
+
+  private static Finished mapFinished(ResultSet rs, int row) throws SQLException {
+    return new Finished(
+        rs.getObject("internal_operation_id", UUID.class),
+        rs.getObject("payment_id", UUID.class),
+        Operation.Type.valueOf(rs.getString("operation_type")),
+        rs.getLong("amount_minor"),
+        rs.getString("currency"),
+        OperationStatus.valueOf(rs.getString("status")),
+        rs.getString("provider_reference"),
+        rs.getString("response_code"),
+        rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+        rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
+        rs.getLong("version"));
   }
 
   private static Claimed mapClaimed(ResultSet rs, int row) throws SQLException {

@@ -10,6 +10,9 @@ $payments = 'http://localhost:8082/api/v1/payments'
 $risk = 'http://localhost:8083/api/v1/risk'
 $ledger = 'http://localhost:8085/api/v1/ledger'
 $webhooks = 'http://localhost:8086/api/v1'
+$reconciliation = 'http://localhost:8087/api/v1/reconciliation'
+$provider = 'http://localhost:18080/v1'
+$began = [DateTime]::UtcNow.AddSeconds(-2)
 $run = [guid]::NewGuid().ToString('N').Substring(0, 8)
 function New-Basic([string]$user, [string]$password) {
     $bytes = [Text.Encoding]::ASCII.GetBytes("${user}:$password")
@@ -157,6 +160,7 @@ Assert-That 'unbalanced journal is refused' $unbalanced.json.code 'JOURNAL_UNBAL
 Assert-That 'ledger check passes' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
 
 # --- Refunds and webhooks. Merchant C's server fails on the first webhook. ---
+# Its address is new in every run, because webhooks of earlier runs may still be retried.
 $c = New-Merchant 'merchant-c'
 $keyC = New-ApiKey $c
 $asC = @{ Authorization = "ApiKey $keyC" }
@@ -189,9 +193,9 @@ function Wait-Webhooks([int]$count) {
     return Read-Webhooks
 }
 
-$receiver = Start-Job -FilePath (Join-Path $PSScriptRoot 'webhook-receiver.ps1') -ArgumentList $receiverPort, $record
+$receiver = Start-Job -FilePath (Join-Path $PSScriptRoot 'webhook-receiver.ps1') -ArgumentList $receiverPort, $run, $record
 try {
-    $endpoint = (Invoke-Api POST "$webhooks/webhook-endpoints" $asC @{ url = "http://localhost:$receiverPort/hooks" }).json
+    $endpoint = (Invoke-Api POST "$webhooks/webhook-endpoints" $asC @{ url = "http://localhost:$receiverPort/$run/" }).json
     Assert-That 'new webhook endpoint waits for verification' $endpoint.status 'PENDING_VERIFICATION'
     # The job needs a moment to listen, and verifications are limited to one in 10 seconds.
     $deadline = (Get-Date).AddSeconds(30)
@@ -258,13 +262,90 @@ do {
 Assert-That 'ledger owes what was captured minus what was refunded' $owed 4800
 Assert-That 'ledger check still passes' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
 
+# --- Reconciliation. The provider's file is falsified in five ways first, and arrives correct later. ---
+function Send-SettlementFile([string]$name, [string[]]$lines) {
+    $target = Join-Path $root ".local\reconciliation\input\$name"
+    # Under another name until it is complete, or half a file could be read.
+    [IO.File]::WriteAllText("$target.part", (($lines -join "`n") + "`n"))
+    Move-Item "$target.part" $target
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Test-Path $target) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+}
+
+function Read-File([string]$name) {
+    return (Invoke-Api GET "$reconciliation/files" $finance).json.items | Where-Object { $_.name -eq $name }
+}
+
+function Read-Rows([string]$fileId) { return (Invoke-Api GET "$reconciliation/files/$fileId" $finance).json.rows }
+
+# This run's exceptions with the given status.
+function Read-Exceptions([string]$status) {
+    $all = @((Invoke-Api GET "$reconciliation/exceptions?status=$status&limit=200" $finance).json.items)
+    return @($all | Where-Object { $_.providers.fileId -in $fileIds -or $_.ours.paymentId -in $paymentIds })
+}
+
+function Submit-Decision($exception, [string]$decision) {
+    return Invoke-Api POST "$reconciliation/exceptions/$($exception.exceptionId)/$decision" $finance @{ note = 'Smoke test' }
+}
+
+Start-Sleep -Seconds 2 # The file must cover a moment more than the last operation.
+$time = 'yyyy-MM-ddTHH:mm:ss.fffZ'
+$genuine = ((Invoke-WebRequest "$provider/settlements?from=$($began.ToString($time))&to=$([DateTime]::UtcNow.ToString($time))" -UseBasicParsing).Content.Trim()) -split "`n"
+$rows = @($genuine | Select-Object -Skip 2 | Select-Object -SkipLast 1)
+$paymentIds = @($sale, $held[0], $ids['tok_test_unresolvable'], $others['tok_test_refund_unresolvable'])
+$altered = @($rows | Where-Object { $_ -notmatch ',CAPTURED,10000,' } | ForEach-Object { $_ -replace ',CAPTURED,101,', ',CAPTURED,110,' })
+$altered += $altered[0], "stl_$run,sim_$run,,CAPTURED,77,INR,$($began.AddSeconds(3).ToString($time))", 'not,a,row'
+$altered = @($genuine[0], $genuine[1]) + $altered + "end,$($altered.Count)"
+
+Send-SettlementFile "cut-$run.csv" $altered[0..($altered.Count - 2)]
+Assert-That 'incomplete settlement file is rejected' (Read-File "cut-$run.csv").status 'REJECTED'
+Send-SettlementFile "day-$run.csv" $altered
+$file = Read-File "day-$run.csv"
+Assert-That 'settlement file is imported' $file.status 'IMPORTED'
+$fileIds = @($file.fileId)
+$found = Read-Rows $file.fileId
+Assert-That 'every correct row matches' $found.MATCHED ($rows.Count - 4)
+$kinds = 'AMOUNT_MISMATCH', 'DUPLICATE_PROVIDER_ROW', 'INVALID_ROW', 'MISSING_INTERNAL', 'UNRESOLVED'
+Assert-That 'every other row has a category' (($kinds | ForEach-Object { "$($found.$_)" }) -join ' ') '1 1 1 1 2'
+$open = Read-Exceptions 'OPEN'
+Assert-That 'wrong amount is found' ($open | Where-Object { $_.category -eq 'AMOUNT_MISMATCH' }).ours.paymentId $held[0]
+Assert-That 'payment missing in the file is found' ($open | Where-Object { $_.category -eq 'MISSING_PROVIDER' }).ours.paymentId $sale
+
+$known = @((Invoke-Api GET "$reconciliation/files?limit=200" $finance).json.items).Count
+Send-SettlementFile "again-$run.csv" $altered
+Assert-That 'the same content is not imported again' @((Invoke-Api GET "$reconciliation/files?limit=200" $finance).json.items).Count $known
+Assert-That 'and adds no exceptions' (Read-Exceptions 'OPEN').Count $open.Count
+
+$unknown = @($open | Where-Object { $_.category -eq 'UNRESOLVED' })
+Assert-That 'an unresolved payment cannot just be closed' (Submit-Decision $unknown[0] 'close').json.code 'MUST_BE_RESOLVED'
+foreach ($exception in $unknown) { Assert-That 'analyst resolves an unknown outcome' (Submit-Decision $exception 'resolve').status 202 }
+Assert-That 'the payment is captured after all' (Wait-Payment $keyA $ids['tok_test_unresolvable'] 'CAPTURED').status 'CAPTURED'
+Assert-That 'the refund succeeds after all' (Wait-Refund $pending['tok_test_refund_unresolvable'] 'SUCCEEDED') 'SUCCEEDED'
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 250
+    $owed = ((Invoke-Api GET "$ledger/accounts?merchantId=$c" $finance).json.items | Select-Object -First 1).balance
+} until ($owed -eq 4400 -or (Get-Date) -gt $deadline)
+Assert-That 'ledger follows' $owed 4400
+
+Send-SettlementFile "corrected-$run.csv" $genuine
+$file = Read-File "corrected-$run.csv"
+$fileIds += $file.fileId
+$found = Read-Rows $file.fileId
+Assert-That 'corrected file adds only what was missing' "$($found.REPEATED) $($found.MATCHED) $($found.DUPLICATE_PROVIDER_ROW)" "$($rows.Count - 2) 1 1"
+$open = Read-Exceptions 'OPEN'
+Assert-That 'the missing payment is no longer an exception' @($open | Where-Object { $_.category -eq 'MISSING_PROVIDER' }).Count 0
+foreach ($exception in $open) { $null = Submit-Decision $exception 'close' }
+Assert-That 'analyst has closed the rest' ((Read-Exceptions 'OPEN').Count + (Read-Exceptions 'RESOLVING').Count) 0
+Assert-That 'ledger check passes at the end' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
+
 # --- Suspension ---
 $suspended = Invoke-Api PUT "$merchants/$a/status" $admin @{ status = 'SUSPENDED' }
 Assert-That 'merchant is suspended' $suspended.json.status 'SUSPENDED'
 # A fresh key avoids waiting out the 30-second credential cache.
 Assert-That 'suspended merchant cannot create payments' (New-Payment (New-ApiKey $a) 'create-2' 1).json.code 'MERCHANT_SUSPENDED'
 
-foreach ($port in 9082, 9083, 9084, 9085) {
+foreach ($port in 9082, 9083, 9084, 9085, 9087) {
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Metric $port 'outbox_unpublished') -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
     Assert-That "no event is left in the outbox behind port $port" (Get-Metric $port 'outbox_unpublished') 0

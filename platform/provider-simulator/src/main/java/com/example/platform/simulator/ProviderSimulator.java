@@ -7,10 +7,12 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,7 @@ public final class ProviderSimulator implements AutoCloseable {
    * An executed charge or refund.
    *
    * @param refundOf the reference of the refunded charge; null for a charge
+   * @param executedAt null if it was executed before settlement files existed
    */
   public record Execution(
       String key,
@@ -39,7 +42,8 @@ public final class ProviderSimulator implements AutoCloseable {
       String refundOf,
       String reference,
       String status,
-      String code) {}
+      String code,
+      String executedAt) {}
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String CHARGES = "/v1/charges";
@@ -70,6 +74,7 @@ public final class ProviderSimulator implements AutoCloseable {
     server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
     server.createContext(CHARGES, exchange -> handle(exchange, CHARGES));
     server.createContext(REFUNDS, exchange -> handle(exchange, REFUNDS));
+    server.createContext("/v1/settlements", this::settlement);
     server.createContext(
         "/v1/stats", exchange -> answer(exchange, 200, Map.of("executed", executedCount())));
     server.start();
@@ -121,6 +126,49 @@ public final class ProviderSimulator implements AutoCloseable {
     } finally {
       exchange.close();
     }
+  }
+
+  private void settlement(HttpExchange exchange) throws IOException {
+    try {
+      var period = exchange.getRequestURI().getQuery().split("[=&]");
+      byte[] file =
+          settlementFile(Instant.parse(period[1]), Instant.parse(period[3]))
+              .getBytes(StandardCharsets.UTF_8);
+      exchange.getResponseHeaders().add("Content-Type", "text/csv");
+      exchange.sendResponseHeaders(200, file.length);
+      exchange.getResponseBody().write(file);
+    } catch (RuntimeException e) {
+      answer(exchange, 400, Map.of("code", "INVALID_PERIOD"));
+    } finally {
+      exchange.close();
+    }
+  }
+
+  /**
+   * Everything that moved money from one time, inclusive, to another, exclusive. Declined
+   * operations moved none and are not listed.
+   */
+  public synchronized String settlementFile(Instant from, Instant to) {
+    if (!from.isBefore(to) || to.isAfter(Instant.now())) {
+      throw new IllegalArgumentException("Not a period in the past");
+    }
+    var file = new StringBuilder("settlement,1,simulator," + from + "," + to + "\n");
+    file.append("row_reference,provider_reference,operation_id,status,")
+        .append("amount_minor,currency,occurred_at\n");
+    int rows = 0;
+    for (Execution e : executed.values()) {
+      if (e.executedAt() == null || e.status().equals("DECLINED")) {
+        continue;
+      }
+      Instant at = Instant.parse(e.executedAt());
+      if (!at.isBefore(from) && at.isBefore(to)) {
+        String row = "stl_" + e.reference().substring("sim_".length());
+        file.append(String.join(",", row, e.reference(), e.key(), e.status()))
+            .append("," + e.amountMinor() + "," + e.currency() + "," + at + "\n");
+        rows++;
+      }
+    }
+    return file.append("end," + rows + "\n").toString();
   }
 
   private void submit(HttpExchange exchange, boolean refund)
@@ -216,7 +264,8 @@ public final class ProviderSimulator implements AutoCloseable {
             refundOf,
             "sim_" + UUID.randomUUID(),
             code.equals(APPROVED) ? success : "DECLINED",
-            code);
+            code,
+            Instant.now().toString());
     Files.writeString(
         journal,
         JSON.writeValueAsString(execution) + "\n",

@@ -31,6 +31,11 @@
 | Delivery | One event for one endpoint, with all attempts to send it. |
 | Replay | Sending a finished delivery again, with the same ID and content. |
 | Signing secret | Key shared with one endpoint, by which it recognises genuine webhooks. |
+| Settlement file | The provider's list of all money it moved for us in a period. |
+| Reconciliation | Comparing settlement files with our own records, in both directions. |
+| Exception | A difference that reconciliation found, until it disappears or an analyst decides. |
+| Resolution | An analyst's confirmation of what the files show about an unknown outcome. |
+| Clock tolerance | How far the provider's clock and ours may differ. 5 minutes. |
 | Unknown outcome | The provider was asked and no answer arrived. Neither success nor failure. |
 
 ## Payment states
@@ -120,4 +125,10 @@ In every other state it stays set aside, because the money may already be gone.
 | An event reaches each active endpoint at least once, unless its attempts run out | One row per event and endpoint, stored with the inbox entry |
 | Only one worker decides a delivery | A lease, and a version check when saving the result |
 | A merchant reaches only its own endpoints and deliveries | `merchant_id` in every query |
+| A settlement file is imported once | Unique checksum of imported files |
+| Every row is matched or has a category | A file commits only if no row is left unjudged. A check constraint lists the results. |
+| Each row, and each missing operation, has at most one exception | Unique keys on `reconciliation_exceptions` |
+| A record and a row that arrive together find each other | An advisory lock makes imports, events and decisions take turns |
+| Only an unknown outcome can be resolved, and only once | `ExceptionService`, and a conditional update of `provider_operations` |
+| Decisions on exceptions never change | Append-only `exception_decisions` |
 | Privileged changes are always audited | Audit row in the same transaction, protected by a trigger |

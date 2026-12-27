@@ -203,6 +203,24 @@ class SagaTest {
     assertThat(commands("processor.commands.v1", operation, 1)).hasSize(1);
   }
 
+  /** Reconciliation finds the answer days after everybody stopped asking. */
+  @ParameterizedTest
+  @CsvSource({"CAPTURED,CAPTURED,100,1", "FAILED,DECLINED,0,0"})
+  void paymentInReviewAcceptsALateOutcome(String outcome, String status, long usage, int postings)
+      throws Exception {
+    UUID payment = create();
+    UUID operation = approve(payment);
+    completed(payment, operation, "UNRESOLVED", "LOOKUPS_EXHAUSTED");
+    awaitStatus(payment, "FAILED_REQUIRES_REVIEW");
+
+    completed(payment, operation, outcome, "SOME_CODE");
+
+    awaitStatus(payment, status);
+    assertThat(dailyUsage()).isEqualTo(usage);
+    assertThat(commands("processor.commands.v1", operation, 1)).hasSize(1);
+    assertThat(commands("ledger.commands.v1", operation, postings)).hasSize(postings);
+  }
+
   @Test
   void refundPassesThroughTheProviderAndTheLedger() throws Exception {
     UUID payment = create();
@@ -406,8 +424,9 @@ class SagaTest {
 
   /** The published examples are about charges. This one becomes about a refund. */
   private static String ofRefund(String example, String typeField) {
-    return example.replaceFirst(
-        "\"data\"\\s*:\\s*\\{", "\"data\": {\"" + typeField + "\": \"REFUND\",");
+    return example
+        .replaceFirst("\"" + typeField + "\"\\s*:\\s*\"CHARGE\",", "")
+        .replaceFirst("\"data\"\\s*:\\s*\\{", "\"data\": {\"" + typeField + "\": \"REFUND\",");
   }
 
   private void awaitRefund(UUID refund, String expected) {

@@ -3,6 +3,7 @@ package com.example.processor.application;
 import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.model.OperationStatus;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,9 +39,13 @@ public interface OperationStore {
       UUID operationId,
       UUID paymentId,
       Operation.Type type,
+      long amountMinor,
+      String currency,
       OperationStatus status,
       String reference,
       String code,
+      Instant requestedAt,
+      Instant completedAt,
       long version) {}
 
   /** Returns false if the operation already exists. */
@@ -55,8 +60,13 @@ public interface OperationStore {
    */
   List<Claimed> claim(int limit, Duration lease);
 
-  /** Both return false, changing nothing, if the claim has passed to another worker. */
+  /** Returns false, changing nothing, if the claim has passed to another worker. */
   boolean retryLater(Claimed claim, OperationStatus status, Duration delay);
 
-  boolean finish(Claimed claim, OperationStatus status, String reference, String code);
+  /** Returns empty, changing nothing, if the claim has passed to another worker. */
+  Optional<Finished> finish(Claimed claim, OperationStatus status, String reference, String code);
+
+  /** Replaces UNRESOLVED. Returns empty, changing nothing, if the operation is not unresolved. */
+  Optional<Finished> resolve(
+      UUID operationId, OperationStatus status, String reference, String code);
 }

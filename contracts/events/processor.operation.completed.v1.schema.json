@@ -56,6 +56,31 @@
             "CHARGE",
             "REFUND"
           ]
+        },
+        "amountMinor": {
+          "description": "Absent in events from before reconciliation existed.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "description": "Absent in events from before reconciliation existed.",
+          "enum": [
+            "INR",
+            "USD",
+            "EUR",
+            "GBP",
+            "JPY"
+          ]
+        },
+        "requestedAt": {
+          "description": "The provider cannot have executed the operation before this time. Absent in events from before reconciliation existed.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "description": "When the outcome was recorded. Absent in events from before reconciliation existed.",
+          "type": "string",
+          "format": "date-time"
         }
       }
     }

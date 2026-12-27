@@ -18,7 +18,11 @@ class OutboxOperationEvents implements OperationEvents {
       String operationType,
       String outcome,
       String providerReference,
-      String providerResponseCode) {}
+      String providerResponseCode,
+      long amountMinor,
+      String currency,
+      String requestedAt,
+      String completedAt) {}
 
   private final Outbox outbox;
   private final Clock clock;
@@ -53,7 +57,11 @@ class OutboxOperationEvents implements OperationEvents {
             result.type().name(),
             result.status().name(),
             result.reference(),
-            result.code()));
+            result.code(),
+            result.amountMinor(),
+            result.currency(),
+            result.requestedAt().toString(),
+            result.completedAt().toString()));
   }
 
   private void append(String type, UUID operationId, long version, UUID cause, Object data) {

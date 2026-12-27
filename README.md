@@ -16,12 +16,13 @@ tokens only: no real cards, banks or money. The full specification is
 | 3 | Risk decisions, provider adapter, payment saga | Done |
 | 4 | Double-entry ledger with rebuildable balances | Done |
 | 5 | Refunds and signed webhooks | Done |
-| 6–8 | Reconciliation, AWS, readiness | Not started |
+| 6 | Settlement file reconciliation | Done |
+| 7–8 | AWS, readiness | Not started |
 
 ## Requirements
 
 JDK 21 on the `PATH`. Maven comes from the wrapper, and PostgreSQL and Kafka from Maven Central, so
-nothing else needs installing, Docker included. Allow about 1.5 GB of free memory to run everything.
+nothing else needs installing, Docker included. Allow about 1.7 GB of free memory to run everything.
 
 ## Build and test
 
@@ -62,6 +63,7 @@ then start again.
 | Processor Adapter | none, driven by events | http://localhost:9084/actuator |
 | Ledger Service | http://localhost:8085 | http://localhost:9085/actuator |
 | Notification Service | http://localhost:8086 | http://localhost:9086/actuator |
+| Reconciliation Service | http://localhost:8087 | http://localhost:9087/actuator |
 | Provider simulator | http://localhost:18080 | none |
 
 The payment method token decides how a payment and its refunds end. The
@@ -78,6 +80,18 @@ and a provider that is down.
 4. Ignore a `webhook-id` you have already handled. Messages can repeat and arrive out of order.
 
 [webhook-receiver.ps1](tests/e2e/webhook-receiver.ps1) is a small example that answers the challenge.
+
+## Reconcile a settlement file
+
+The smoke test does all of this with a falsified file and then the correct one.
+
+1. Get a file from the simulator: `GET http://localhost:18080/v1/settlements?from=...&to=...`. The
+   [simulator README](platform/provider-simulator/README.md#settlement-file) describes the format.
+2. Put it into `.local\reconciliation\input` under a name that ends in `.csv`. Write it under another
+   name first and rename it, so that no half-written file is read. It is imported within a second.
+3. As `finance-analyst`, read the report at `GET /api/v1/reconciliation/files/{id}` and the differences
+   at `GET /api/v1/reconciliation/exceptions?status=OPEN`.
+4. `resolve` settles a payment or refund whose outcome was unknown. `close` ends everything else.
 
 ## Layout
 

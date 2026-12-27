@@ -26,3 +26,6 @@
 | [0022](0022-notification-service-owns-webhooks.md) | Notification Service owns webhooks | Accepted |
 | [0023](0023-webhook-signatures-and-secrets.md) | Webhook signatures and secrets | Accepted |
 | [0024](0024-webhook-targets-must-be-public.md) | Webhook targets must be public | Accepted |
+| [0025](0025-reconcile-against-operation-events.md) | Reconcile against operation events | Accepted |
+| [0026](0026-a-person-confirms-unknown-outcomes.md) | A person confirms unknown outcomes | Accepted, please confirm |
+| [0027](0027-a-settlement-file-is-all-or-nothing.md) | A settlement file is all or nothing | Accepted |

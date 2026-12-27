@@ -16,6 +16,7 @@ import com.example.processor.domain.port.PaymentProvider.NotFound;
 import com.example.processor.domain.port.PaymentProvider.Result;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
@@ -33,6 +34,18 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class OperationService {
+
+  /**
+   * @param outcome CAPTURED or REFUNDED, or FAILED if the provider never executed the operation
+   * @param providerReference null exactly for FAILED
+   */
+  public record Resolution(
+      UUID operationId,
+      UUID paymentId,
+      OperationStatus outcome,
+      String providerReference,
+      long amountMinor,
+      String currency) {}
 
   private static final Logger LOG = LoggerFactory.getLogger(OperationService.class);
   private static final String CONSUMER = "operations";
@@ -85,6 +98,46 @@ public class OperationService {
     }
   }
 
+  /**
+   * Records what the provider's settlement files say about an operation whose outcome could not be
+   * found out. A person has confirmed it. Anything that does not fit the operation is refused.
+   */
+  @Transactional
+  public void resolve(UUID eventId, Resolution resolution) {
+    if (!inbox.markProcessed(CONSUMER, eventId)) {
+      return;
+    }
+    UUID id = resolution.operationId();
+    Finished known =
+        operations
+            .findFinished(id)
+            .orElseThrow(() -> new IllegalStateException("Operation " + id + " is not finished"));
+    boolean executed = resolution.outcome() != OperationStatus.FAILED;
+    boolean fits =
+        known.paymentId().equals(resolution.paymentId())
+            && known.amountMinor() == resolution.amountMinor()
+            && known.currency().equals(resolution.currency())
+            && (!executed || resolution.outcome() == success(known.type()))
+            && executed == (resolution.providerReference() != null);
+    if (!fits) {
+      throw new IllegalStateException("The resolution does not fit operation " + id);
+    }
+    Finished result =
+        operations
+            .resolve(
+                id,
+                resolution.outcome(),
+                resolution.providerReference(),
+                executed ? "CONFIRMED_BY_SETTLEMENT" : "NOT_EXECUTED")
+            .orElse(known);
+    if (result.status() != resolution.outcome()
+        || !Objects.equals(result.reference(), resolution.providerReference())) {
+      throw new IllegalStateException("Operation " + id + " already is " + result.status());
+    }
+    events.completed(result, eventId);
+    LOG.info("Operation {} was resolved as {}", id, result.status());
+  }
+
   public List<Claimed> claim(int limit) {
     return operations.claim(limit, properties.lease());
   }
@@ -120,7 +173,9 @@ public class OperationService {
       case Executed e ->
           finish(
               claim,
-              e.successful() ? success(claim.operation()) : OperationStatus.DECLINED,
+              e.successful()
+                  ? success(claim.operation().operationType())
+                  : OperationStatus.DECLINED,
               e.reference(),
               e.code());
       case NotExecuted n when claim.status() == OperationStatus.IN_FLIGHT ->
@@ -134,8 +189,8 @@ public class OperationService {
     };
   }
 
-  private static OperationStatus success(Operation operation) {
-    return switch (operation.operationType()) {
+  private static OperationStatus success(Operation.Type type) {
+    return switch (type) {
       case CHARGE -> OperationStatus.CAPTURED;
       case REFUND -> OperationStatus.REFUNDED;
     };
@@ -168,22 +223,13 @@ public class OperationService {
   }
 
   private boolean finish(Claimed claim, OperationStatus status, String reference, String code) {
-    if (!operations.finish(claim, status, reference, code)) {
-      return false;
-    }
-    Operation operation = claim.operation();
-    events.completed(
-        new Finished(
-            operation.operationId(),
-            operation.paymentId(),
-            operation.operationType(),
-            status,
-            reference,
-            code,
-            claim.version()),
-        claim.requestedByEvent());
-    LOG.info("Operation {} finished as {} ({})", operation.operationId(), status, code);
-    return true;
+    var result = operations.finish(claim, status, reference, code);
+    result.ifPresent(
+        finished -> {
+          events.completed(finished, claim.requestedByEvent());
+          LOG.info("Operation {} finished as {} ({})", finished.operationId(), status, code);
+        });
+    return result.isPresent();
   }
 
   /** Doubles up to the maximum, with jitter so that retries do not come in waves. */

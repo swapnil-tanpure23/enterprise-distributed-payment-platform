@@ -36,6 +36,7 @@ class EventCodecTest {
         "processor.operation.requested",
         "processor.operation.unknown",
         "processor.operation.completed",
+        "processor.resolution.requested",
         "ledger.posting.requested",
         "ledger.posting.completed",
         "payment.status.changed",

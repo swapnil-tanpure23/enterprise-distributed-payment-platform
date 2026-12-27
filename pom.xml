@@ -30,6 +30,7 @@
     <module>platform/provider-simulator</module>
     <module>services/processor-adapter</module>
     <module>services/ledger-service</module>
+    <module>services/reconciliation-service</module>
     <module>platform/local-db</module>
     <module>platform/local-kafka</module>
   </modules>

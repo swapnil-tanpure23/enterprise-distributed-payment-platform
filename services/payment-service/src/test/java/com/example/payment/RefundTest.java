@@ -277,6 +277,24 @@ class RefundTest {
     assertThat(history(refund)).containsExactly("PENDING_PROCESSOR", "PROCESSING_UNKNOWN", status);
   }
 
+  /** Reconciliation finds the answer days after everybody stopped asking. */
+  @ParameterizedTest
+  @CsvSource({"REFUNDED, SUCCEEDED, 10000 0, 1", "FAILED, DECLINED, 0 0, 0"})
+  void refundInReviewAcceptsALateOutcome(
+      Outcome outcome, String status, String totals, int postings) throws Exception {
+    UUID payment = captured();
+    UUID refund = id(refund(payment, "k1", CAPTURED));
+    answer(payment, refund, Outcome.UNRESOLVED);
+    assertThat(column(refund, "status")).isEqualTo("FAILED_REQUIRES_REVIEW");
+
+    answer(payment, refund, outcome);
+
+    assertThat(column(refund, "status")).isEqualTo(status);
+    assertThat(totals(payment)).isEqualTo(totals);
+    assertThat(events("ledger.posting.requested", refund)).isEqualTo(postings);
+    assertThat(events("refund.status.changed", refund)).isEqualTo(2);
+  }
+
   @Test
   void repeatedOutcomeCountsOnce() throws Exception {
     UUID payment = captured();
