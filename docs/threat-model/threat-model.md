@@ -1,9 +1,10 @@
-# Threat model (Phases 1 to 4)
+# Threat model (Phases 1 to 5)
 
-Assets: payment records, merchant API keys, operator access, the audit log, the ledger. No card data is held.
+Assets: payment records, merchant API keys, operator access, the audit log, the ledger, webhook signing secrets. No card data is held.
 
-Trust boundaries: internet to Payment Service, operators to Merchant Service, analysts to Risk
-and Ledger Service, service to service, service to database, services to Kafka, Processor Adapter to provider.
+Trust boundaries: internet to Payment and Notification Service, operators to Merchant Service, analysts to Risk
+and Ledger Service, service to service, service to database, services to Kafka, Processor Adapter to provider,
+Notification Service to merchant servers.
 
 | Threat | Control today | Still open |
 |---|---|---|
@@ -30,5 +31,13 @@ and Ledger Service, service to service, service to database, services to Kafka, 
 | Malformed or hostile event stops a consumer | Schema check, then dead-letter; values are never copied to logs or headers | |
 | Forged or replayed event | Inbox discards known event IDs | Kafka authentication and ACLs in Phase 7: anyone who can reach the broker can publish |
 | Traffic interception | None locally | TLS in Phase 7 |
+| Service starts with a missing password | It refuses to start and names the missing setting | |
 | Operator password compromise | Random passwords, no defaults | OIDC with MFA |
-| Webhook SSRF | Not applicable yet | Phase 5 |
+| Webhook URL reaches internal systems (SSRF) | HTTPS on port 443 only. The address is checked when connecting. No redirects or proxy, and the answer is never shown. | Outbound network rules in Phase 7 |
+| Webhooks directed at someone else's server | Nothing is sent before the endpoint answers a challenge, at most one every 10 seconds | |
+| Forged or recorded webhook deceives a merchant | HMAC signature over ID, time and body | The merchant must check signature and age |
+| Stolen database reveals signing secrets | AES-256-GCM, with the key outside the database | The key cannot be rotated yet |
+| Slow or endless answers exhaust the sender | 10 seconds for a whole attempt, a size limit, and 2 requests per endpoint | |
+| Refunds exceed the payment, or repeat | Payment row lock, a check constraint, and an idempotency key at every step | |
+| Stolen API key refunds payments | Refunds only return money to the original payment. Each records the key that asked. | Scopes per key; an alert on unusual refunds |
+| Unauthorized or denied webhook replay | Own deliveries only, with an append-only audit row that names the key | |

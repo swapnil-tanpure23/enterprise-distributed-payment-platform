@@ -42,4 +42,11 @@ public final class PostingRules {
         JournalLine.debit(processorClearing(currency), amountMinor),
         JournalLine.credit(merchantPayable(merchantId, currency), amountMinor));
   }
+
+  /** The processor pays the customer back out of what it owes us, and we owe the merchant less. */
+  public static List<JournalLine> refund(UUID merchantId, CurrencyCode currency, long amountMinor) {
+    return List.of(
+        JournalLine.debit(merchantPayable(merchantId, currency), amountMinor),
+        JournalLine.credit(processorClearing(currency), amountMinor));
+  }
 }

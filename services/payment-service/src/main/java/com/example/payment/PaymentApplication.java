@@ -1,5 +1,6 @@
 package com.example.payment;
 
+import com.example.platform.merchant.MerchantAuthConfiguration;
 import com.example.platform.messaging.ConsumerConfiguration;
 import com.example.platform.messaging.OutboxConfiguration;
 import com.example.platform.web.WebSupportConfiguration;
@@ -14,7 +15,12 @@ import org.springframework.context.annotation.Import;
 /** Callers authenticate with merchant API keys, so the default in-memory user is switched off. */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ConfigurationPropertiesScan
-@Import({WebSupportConfiguration.class, OutboxConfiguration.class, ConsumerConfiguration.class})
+@Import({
+  WebSupportConfiguration.class,
+  MerchantAuthConfiguration.class,
+  OutboxConfiguration.class,
+  ConsumerConfiguration.class
+})
 public class PaymentApplication {
 
   public static void main(String[] args) {

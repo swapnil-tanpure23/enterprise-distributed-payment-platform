@@ -33,6 +33,7 @@
         "outcome": {
           "enum": [
             "CAPTURED",
+            "REFUNDED",
             "DECLINED",
             "FAILED",
             "UNRESOLVED"
@@ -48,6 +49,13 @@
         "providerResponseCode": {
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9_]{0,79}$"
+        },
+        "operationType": {
+          "description": "Absent means CHARGE.",
+          "enum": [
+            "CHARGE",
+            "REFUND"
+          ]
         }
       }
     }

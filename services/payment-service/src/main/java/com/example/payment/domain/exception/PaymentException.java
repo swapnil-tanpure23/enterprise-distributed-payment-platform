@@ -5,6 +5,7 @@ public class PaymentException extends RuntimeException {
 
   public enum Reason {
     PAYMENT_NOT_FOUND,
+    REFUND_NOT_FOUND,
     INVALID_STATE_TRANSITION,
     IDEMPOTENCY_KEY_REUSED,
     DUPLICATE_MERCHANT_REFERENCE,
@@ -12,6 +13,7 @@ public class PaymentException extends RuntimeException {
     CURRENCY_NOT_SUPPORTED,
     TRANSACTION_LIMIT_EXCEEDED,
     DAILY_LIMIT_EXCEEDED,
+    AMOUNT_EXCEEDS_REFUNDABLE,
     CONCURRENT_MODIFICATION
   }
 

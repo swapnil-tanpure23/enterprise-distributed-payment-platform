@@ -3,7 +3,7 @@ package com.example.processor;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.example.processor.adapter.outbound.provider.SimulatorProviderFactory;
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.port.PaymentProvider;
 import com.example.processor.domain.port.PaymentProvider.Ambiguous;
 import com.example.processor.domain.port.PaymentProvider.Executed;
@@ -23,8 +23,15 @@ import org.junit.jupiter.params.provider.CsvSource;
 /** What each provider answer is taken to mean. Mistaking one for "not executed" loses money. */
 class SimulatorProviderTest {
 
-  private static final Charge CHARGE =
-      new Charge(UUID.randomUUID(), UUID.randomUUID(), 100, "INR", "tok_test_visa_approved");
+  private static final Operation CHARGE =
+      new Operation(
+          UUID.randomUUID(),
+          UUID.randomUUID(),
+          Operation.Type.CHARGE,
+          100,
+          "INR",
+          "tok_test_visa_approved",
+          null);
 
   @ParameterizedTest
   @CsvSource(

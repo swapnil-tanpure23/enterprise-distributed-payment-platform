@@ -3,8 +3,9 @@ package com.example.payment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-import com.example.payment.MerchantServiceStub.Merchant;
 import com.example.platform.kernel.PublicId;
+import com.example.platform.test.MerchantServiceStub;
+import com.example.platform.test.MerchantServiceStub.Merchant;
 import com.example.platform.test.TestDatabase;
 import com.example.platform.test.TestKafka;
 import com.jayway.jsonpath.JsonPath;

@@ -14,34 +14,43 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 
 /**
  * An external payment provider, simulated. The README describes its API and test tokens.
  *
- * <p>Executed charges are kept in a file, because a real provider does not forget them when it
- * restarts.
+ * <p>Executed charges and refunds are kept in a file, because a real provider does not forget them
+ * when it restarts.
  */
 public final class ProviderSimulator implements AutoCloseable {
 
-  /** An executed charge. */
-  public record Charge(
+  /**
+   * An executed charge or refund.
+   *
+   * @param refundOf the reference of the refunded charge; null for a charge
+   */
+  public record Execution(
       String key,
       long amountMinor,
       String currency,
       String paymentMethodToken,
+      String refundOf,
       String reference,
       String status,
       String code) {}
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String CHARGES = "/v1/charges";
+  private static final String REFUNDS = "/v1/refunds";
+  private static final String REFUND_TOKEN = "tok_test_refund_";
+  private static final String APPROVED = "APPROVED";
 
   private final Path journal;
   private final Duration silence;
   private final HttpServer server;
-  private final Map<String, Charge> executed = new HashMap<>();
+  private final Map<String, Execution> executed = new HashMap<>();
   private final Map<String, Integer> submissions = new HashMap<>();
 
   /**
@@ -53,13 +62,14 @@ public final class ProviderSimulator implements AutoCloseable {
     this.silence = silence;
     if (Files.exists(journal)) {
       for (String line : Files.readAllLines(journal)) {
-        Charge charge = JSON.readValue(line, Charge.class);
+        Execution charge = JSON.readValue(line, Execution.class);
         executed.put(charge.key(), charge);
       }
     }
     server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
     server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-    server.createContext(CHARGES, this::handleCharges);
+    server.createContext(CHARGES, exchange -> handle(exchange, CHARGES));
+    server.createContext(REFUNDS, exchange -> handle(exchange, REFUNDS));
     server.createContext(
         "/v1/stats", exchange -> answer(exchange, 200, Map.of("executed", executedCount())));
     server.start();
@@ -77,13 +87,13 @@ public final class ProviderSimulator implements AutoCloseable {
     return "http://localhost:" + server.getAddress().getPort();
   }
 
-  /** How often a charge was requested under this key. */
+  /** How often an operation was requested under this key. */
   public synchronized int submissions(String key) {
     return submissions.getOrDefault(key, 0);
   }
 
-  /** The executed charge, or null. */
-  public synchronized Charge executed(String key) {
+  /** The executed operation, or null. */
+  public synchronized Execution executed(String key) {
     return executed.get(key);
   }
 
@@ -96,13 +106,13 @@ public final class ProviderSimulator implements AutoCloseable {
     server.stop(0);
   }
 
-  private void handleCharges(HttpExchange exchange) throws IOException {
+  private void handle(HttpExchange exchange, String resource) throws IOException {
     try {
       String path = exchange.getRequestURI().getPath();
-      if (exchange.getRequestMethod().equals("POST") && path.equals(CHARGES)) {
-        submit(exchange);
-      } else if (exchange.getRequestMethod().equals("GET") && path.startsWith(CHARGES + "/")) {
-        lookUp(exchange, path.substring(CHARGES.length() + 1));
+      if (exchange.getRequestMethod().equals("POST") && path.equals(resource)) {
+        submit(exchange, resource.equals(REFUNDS));
+      } else if (exchange.getRequestMethod().equals("GET") && path.startsWith(resource + "/")) {
+        lookUp(exchange, path.substring(resource.length() + 1));
       } else {
         answer(exchange, 404, Map.of("code", "NOT_FOUND"));
       }
@@ -113,87 +123,142 @@ public final class ProviderSimulator implements AutoCloseable {
     }
   }
 
-  private void submit(HttpExchange exchange) throws IOException, InterruptedException {
+  private void submit(HttpExchange exchange, boolean refund)
+      throws IOException, InterruptedException {
     String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
     JsonNode body = JSON.readTree(exchange.getRequestBody());
-    String token = body.path("paymentMethodToken").asText();
+    String subject = body.path(refund ? "chargeReference" : "paymentMethodToken").asText();
     long amount = body.path("amountMinor").asLong();
     String currency = body.path("currency").asText();
-    if (key == null || amount <= 0 || currency.isEmpty() || token.isEmpty()) {
+    if (key == null || amount <= 0 || currency.isEmpty() || subject.isEmpty()) {
       answer(exchange, 400, Map.of("code", "INVALID_REQUEST"));
       return;
     }
+    String token = refund ? tokenOfCharge(subject) : subject;
+    String behaviour = behaviour(token, refund);
     int attempt = countSubmission(key);
     boolean tryAgain =
-        token.equals("tok_test_provider_unavailable")
-            || token.equals("tok_test_transient_error") && attempt <= 2;
+        behaviour.equals("provider_unavailable")
+            || behaviour.equals("transient_error") && attempt <= 2;
     if (tryAgain) {
       answer(exchange, 503, Map.of("code", "TRY_AGAIN"));
       return;
     }
-    if (token.equals("tok_test_request_lost") && attempt == 1) {
+    if (behaviour.equals("request_lost") && attempt == 1) {
       Thread.sleep(silence);
       return;
     }
-    Charge charge = execute(key, amount, currency, token);
-    if (charge.amountMinor() != amount
-        || !charge.currency().equals(currency)
-        || !charge.paymentMethodToken().equals(token)) {
+    Execution execution = execute(key, amount, currency, token, refund ? subject : null);
+    if (execution.amountMinor() != amount
+        || !execution.currency().equals(currency)
+        || !subject.equals(refund ? execution.refundOf() : execution.paymentMethodToken())) {
       answer(exchange, 409, Map.of("code", "KEY_REUSED"));
-    } else if (List.of("tok_test_response_lost", "tok_test_unresolvable").contains(token)) {
+    } else if (List.of("response_lost", "unresolvable").contains(behaviour)) {
       Thread.sleep(silence);
     } else {
-      answer(exchange, 200, view(charge));
+      answer(exchange, 200, view(execution));
     }
   }
 
   private void lookUp(HttpExchange exchange, String key) throws IOException {
-    Charge charge = executed(key);
-    if (charge == null) {
+    Execution execution = executed(key);
+    if (execution == null) {
       answer(exchange, 404, Map.of("code", "NOT_FOUND"));
-    } else if (charge.paymentMethodToken().equals("tok_test_unresolvable")) {
+    } else if (behaviour(execution.paymentMethodToken(), execution.refundOf() != null)
+        .equals("unresolvable")) {
       answer(exchange, 503, Map.of("code", "TRY_AGAIN"));
     } else {
-      answer(exchange, 200, view(charge));
+      answer(exchange, 200, view(execution));
     }
+  }
+
+  /**
+   * What the token of a charge asks for. Tokens starting with tok_test_refund_ are charged normally
+   * and act up when the charge is refunded; all others are refunded normally.
+   */
+  private static String behaviour(String token, boolean refund) {
+    boolean aboutRefunds = token.startsWith(REFUND_TOKEN);
+    if (refund != aboutRefunds) {
+      return "visa_approved";
+    }
+    return token.substring((aboutRefunds ? REFUND_TOKEN : "tok_test_").length());
   }
 
   private synchronized int countSubmission(String key) {
     return submissions.merge(key, 1, Integer::sum);
   }
 
-  /** Executes a key once and returns the original charge ever after. */
-  private synchronized Charge execute(String key, long amount, String currency, String token)
-      throws IOException {
-    Charge earlier = executed.get(key);
+  private synchronized String tokenOfCharge(String reference) {
+    return charge(reference).map(Execution::paymentMethodToken).orElse("tok_test_visa_approved");
+  }
+
+  private Optional<Execution> charge(String reference) {
+    return executed.values().stream()
+        .filter(e -> e.refundOf() == null && e.reference().equals(reference))
+        .findFirst();
+  }
+
+  /** Executes a key once and returns the original result ever after. */
+  private synchronized Execution execute(
+      String key, long amount, String currency, String token, String refundOf) throws IOException {
+    Execution earlier = executed.get(key);
     if (earlier != null) {
       return earlier;
     }
-    String code =
-        switch (token) {
-          case "tok_test_visa_approved",
-              "tok_test_transient_error",
-              "tok_test_response_lost",
-              "tok_test_request_lost",
-              "tok_test_unresolvable" ->
-              "APPROVED";
-          case "tok_test_visa_declined" -> "INSUFFICIENT_FUNDS";
-          default -> "UNKNOWN_TOKEN";
-        };
-    String status = code.equals("APPROVED") ? "CAPTURED" : "DECLINED";
-    var charge = new Charge(key, amount, currency, token, "sim_" + UUID.randomUUID(), status, code);
+    String code = refundOf == null ? judgeCharge(token) : judgeRefund(refundOf, amount, currency);
+    String success = refundOf == null ? "CAPTURED" : "REFUNDED";
+    var execution =
+        new Execution(
+            key,
+            amount,
+            currency,
+            token,
+            refundOf,
+            "sim_" + UUID.randomUUID(),
+            code.equals(APPROVED) ? success : "DECLINED",
+            code);
     Files.writeString(
         journal,
-        JSON.writeValueAsString(charge) + "\n",
+        JSON.writeValueAsString(execution) + "\n",
         StandardOpenOption.CREATE,
         StandardOpenOption.APPEND);
-    executed.put(key, charge);
-    return charge;
+    executed.put(key, execution);
+    return execution;
   }
 
-  private static Map<String, String> view(Charge charge) {
+  private static String judgeCharge(String token) {
+    return switch (behaviour(token, false)) {
+      case "visa_approved", "transient_error", "response_lost", "request_lost", "unresolvable" ->
+          APPROVED;
+      case "visa_declined" -> "INSUFFICIENT_FUNDS";
+      default -> "UNKNOWN_TOKEN";
+    };
+  }
+
+  /** A provider guards its own money too: it never refunds more than it charged. */
+  private String judgeRefund(String chargeReference, long amount, String currency) {
+    Execution charge = charge(chargeReference).orElse(null);
+    if (charge == null
+        || !charge.status().equals("CAPTURED")
+        || !charge.currency().equals(currency)) {
+      return "UNKNOWN_CHARGE";
+    }
+    if (behaviour(charge.paymentMethodToken(), true).equals("declined")) {
+      return "REFUND_REFUSED";
+    }
+    long refunded =
+        executed.values().stream()
+            .filter(e -> chargeReference.equals(e.refundOf()) && e.status().equals("REFUNDED"))
+            .mapToLong(Execution::amountMinor)
+            .sum();
+    return refunded + amount > charge.amountMinor() ? "EXCEEDS_CHARGE" : APPROVED;
+  }
+
+  private static Map<String, String> view(Execution execution) {
     return Map.of(
-        "reference", charge.reference(), "status", charge.status(), "code", charge.code());
+        "reference", execution.reference(),
+        "status", execution.status(),
+        "code", execution.code());
   }
 
   private static void answer(HttpExchange exchange, int status, Object body) throws IOException {

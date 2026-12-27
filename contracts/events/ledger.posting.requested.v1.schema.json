@@ -39,7 +39,8 @@
         },
         "postingType": {
           "enum": [
-            "PAYMENT_CAPTURE"
+            "PAYMENT_CAPTURE",
+            "REFUND"
           ]
         },
         "amountMinor": {

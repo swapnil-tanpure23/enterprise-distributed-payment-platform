@@ -46,6 +46,7 @@ class MerchantApiTest {
     registry.add("PLATFORM_ADMIN_PASSWORD", () -> PASSWORD);
     registry.add("OPS_ANALYST_PASSWORD", () -> PASSWORD);
     registry.add("PAYMENT_SERVICE_PASSWORD", () -> PASSWORD);
+    registry.add("NOTIFICATION_SERVICE_PASSWORD", () -> PASSWORD);
   }
 
   @Test
@@ -56,6 +57,17 @@ class MerchantApiTest {
     CONTRACT.assertMatches("Merchant", created.getContentAsString());
     var read = send(get(created.getHeader("Location")), OPS, null);
     assertThat(read.getContentAsString()).isEqualTo(created.getContentAsString());
+  }
+
+  @Test
+  void notificationServiceMayVerifyKeysToo() throws Exception {
+    var verified =
+        send(
+            post("/internal/v1/credentials/verify"),
+            httpBasic("notification-service", PASSWORD),
+            "{\"apiKey\":\"x\"}");
+
+    assertThat(verified.getStatus()).isEqualTo(200);
   }
 
   @Test

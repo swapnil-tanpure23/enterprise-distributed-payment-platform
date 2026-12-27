@@ -1,0 +1,101 @@
+spring:
+  application:
+    name: notification-service
+  datasource:
+    # No defaults for credentials: a service without configuration must not start.
+    url: ${NOTIFICATION_DB_URL}
+    username: ${NOTIFICATION_DB_USERNAME}
+    password: ${NOTIFICATION_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      connection-timeout: 2000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 100
+      properties:
+        max.poll.interval.ms: 300000
+        # How long Kafka waits for a dead consumer before giving its partitions to another.
+        session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
+    listener:
+      # The offset is committed after each message, once its database transaction has committed.
+      ack-mode: record
+      observation-enabled: true
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 4000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+  task:
+    scheduling:
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: ${SERVER_PORT:8086}
+  shutdown: graceful
+
+management:
+  tracing:
+    propagation:
+      type: w3c
+  server:
+    port: ${MANAGEMENT_PORT:9086}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+
+app:
+  webhooks:
+    # 32 random bytes in base64. Encrypts the signing secrets of all endpoints.
+    secrets-key: ${WEBHOOK_SECRETS_KEY}
+    # Lets webhooks go to http and to private addresses. Only for local development and tests.
+    allow-insecure-targets: ${WEBHOOK_ALLOW_INSECURE_TARGETS:false}
+    max-endpoints-per-merchant: 5
+    verification-interval: ${WEBHOOK_VERIFICATION_INTERVAL:10s}
+    secret-overlap: 24h
+    poll-interval: ${WEBHOOK_POLL_INTERVAL:500ms}
+    concurrency: 64
+    concurrency-per-endpoint: 2
+    connect-timeout: 3s
+    # For a whole attempt. Must stay well below the lease.
+    timeout: ${WEBHOOK_TIMEOUT:10s}
+    lease: ${WEBHOOK_LEASE:60s}
+    # 16 attempts that wait up to 6 hours give an endpoint most of a day to come back.
+    max-attempts: ${WEBHOOK_MAX_ATTEMPTS:16}
+    initial-backoff: ${WEBHOOK_INITIAL_BACKOFF:5s}
+    max-backoff: 6h
+  merchant-directory:
+    base-url: ${MERCHANT_SERVICE_URL}
+    username: notification-service
+    password: ${NOTIFICATION_SERVICE_PASSWORD}
+    connect-timeout: 1s
+    read-timeout: 2s
+    # Upper bound on how long a revoked key or a suspended merchant keeps working.
+    cache-ttl: 30s

@@ -15,7 +15,8 @@ tokens only: no real cards, banks or money. The full specification is
 | 2 | Kafka, outbox, inbox, DLQ | Done |
 | 3 | Risk decisions, provider adapter, payment saga | Done |
 | 4 | Double-entry ledger with rebuildable balances | Done |
-| 5–8 | Refunds and webhooks, reconciliation, AWS, readiness | Not started |
+| 5 | Refunds and signed webhooks | Done |
+| 6–8 | Reconciliation, AWS, readiness | Not started |
 
 ## Requirements
 
@@ -49,6 +50,10 @@ The first start generates random passwords in `.local\secrets.json`, which Git i
 in `.local`. The local database trusts connections from this machine without checking passwords, so it
 is for development only.
 
+If a service stops during startup and its log says `Failed to introspect Class` or `Unresolved
+compilation`, VS Code has compiled into `target` at the same time as Maven. Run `.\mvnw.cmd clean`,
+then start again.
+
 | Service | API | Health and metrics |
 |---|---|---|
 | Merchant Service | http://localhost:8081 | http://localhost:9081/actuator |
@@ -56,11 +61,23 @@ is for development only.
 | Risk Service | http://localhost:8083 | http://localhost:9083/actuator |
 | Processor Adapter | none, driven by events | http://localhost:9084/actuator |
 | Ledger Service | http://localhost:8085 | http://localhost:9085/actuator |
+| Notification Service | http://localhost:8086 | http://localhost:9086/actuator |
 | Provider simulator | http://localhost:18080 | none |
 
-The payment method token decides how a payment ends. The
+The payment method token decides how a payment and its refunds end. The
 [simulator README](platform/provider-simulator/README.md) lists the tokens, including a lost answer
 and a provider that is down.
+
+## Receive webhooks
+
+1. Add an endpoint with `POST /api/v1/webhook-endpoints`. The answer contains the signing secret, once.
+2. Call `POST /api/v1/webhook-endpoints/{id}/verify`. The endpoint gets a `webhook.verification` message
+   and must answer with JSON that repeats `data.challenge` as `challenge`.
+3. Check every message as [Standard Webhooks](https://www.standardwebhooks.com) describes. Answer with
+   a 2xx status within 10 seconds, and do slow work afterwards.
+4. Ignore a `webhook-id` you have already handled. Messages can repeat and arrive out of order.
+
+[webhook-receiver.ps1](tests/e2e/webhook-receiver.ps1) is a small example that answers the challenge.
 
 ## Layout
 
@@ -69,9 +86,11 @@ and a provider that is down.
 | `services/` | One directory per service: `domain`, `application`, `adapter`, `config` |
 | `libs/shared-kernel` | Identifiers and currency codes, with no framework dependency |
 | `libs/web-support` | Correlation IDs, problem details, request limits |
+| `libs/merchant-auth` | API key checks for services that merchants call |
 | `libs/messaging` | Event envelope, outbox, inbox, retries and dead letters |
 | `libs/test-support` | Embedded PostgreSQL and Kafka, and OpenAPI checks for tests |
 | `contracts/openapi` | Published API contracts, checked by the tests |
 | `contracts/events` | Event schemas, examples and the topic list, checked at run time |
 | `platform/` | Provider simulator, local database, local Kafka and scripts |
+| `tests/e2e` | Smoke test against the running system |
 | `docs/` | [Domain](docs/architecture/domain.md), [architecture](docs/architecture/overview.md), [decisions](docs/adr/README.md), [threat model](docs/threat-model/threat-model.md), [open questions](docs/open-questions.md) |

@@ -9,6 +9,7 @@ import com.example.payment.domain.model.Payment;
 import com.example.payment.domain.port.DailyUsage;
 import com.example.payment.domain.port.PaymentRepository;
 import com.example.platform.kernel.UuidV7;
+import com.example.platform.merchant.MerchantProfile;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -33,9 +34,6 @@ public class PaymentCommandService {
       return "CreatePayment[" + merchantReference + "]";
     }
   }
-
-  /** {@code replayed} means this repeats the response of an earlier identical request. */
-  public record Result(PaymentView payment, int responseStatus, boolean replayed) {}
 
   private static final int ACCEPTED = 202;
   private static final int OK = 200;
@@ -70,7 +68,7 @@ public class PaymentCommandService {
    * rolls the claim back, leaving the key free for a corrected attempt.
    */
   @Transactional
-  public Result create(MerchantProfile merchant, CreatePayment command) {
+  public CommandResult<PaymentView> create(MerchantProfile merchant, CreatePayment command) {
     Instant now = now();
     Payment payment =
         Payment.accept(
@@ -83,6 +81,7 @@ public class PaymentCommandService {
                 command.captureMode(),
                 command.description(),
                 now));
+    PaymentView view = PaymentView.of(payment);
     Entry entry =
         new Entry(
             merchant.id(),
@@ -95,10 +94,13 @@ public class PaymentCommandService {
                 command.paymentMethodToken(),
                 command.captureMode(),
                 command.description()),
+            payment.id(),
             ACCEPTED,
-            PaymentView.of(payment));
+            view);
     if (!idempotency.tryInsert(entry, now)) {
-      return replay(entry);
+      return idempotency
+          .replay(entry.merchantId(), entry.key(), entry.fingerprint(), PaymentView.class)
+          .orElseThrow(() -> new IllegalStateException("Idempotency record disappeared"));
     }
 
     checkMerchantMayPay(merchant, command.money());
@@ -111,12 +113,12 @@ public class PaymentCommandService {
       throw new PaymentException(
           Reason.DAILY_LIMIT_EXCEEDED, "This payment would exceed the merchant's daily limit.");
     }
-    return new Result(entry.response(), ACCEPTED, false);
+    return new CommandResult<>(view, ACCEPTED, false);
   }
 
   /** Cancels a payment that has not yet reached the provider. */
   @Transactional
-  public Result cancel(UUID merchantId, UUID paymentId, String idempotencyKey) {
+  public CommandResult<PaymentView> cancel(UUID merchantId, UUID paymentId, String idempotencyKey) {
     Instant now = now();
     Payment payment =
         payments
@@ -124,9 +126,9 @@ public class PaymentCommandService {
             .orElseThrow(PaymentQueryService::paymentNotFound);
     String fingerprint = RequestFingerprint.of("cancel-payment", paymentId);
     // The row lock makes a concurrent retry wait here until the first attempt has committed.
-    var earlier = idempotency.find(merchantId, idempotencyKey);
+    var earlier = idempotency.replay(merchantId, idempotencyKey, fingerprint, PaymentView.class);
     if (earlier.isPresent()) {
-      return replay(earlier.get(), fingerprint);
+      return earlier.get();
     }
 
     payment.cancel(now);
@@ -134,27 +136,14 @@ public class PaymentCommandService {
     saga.cancelled(payment);
     dailyUsage.release(
         merchantId, DailyUsage.dayOf(payment.details().createdAt()), payment.details().money());
-    Entry entry = new Entry(merchantId, idempotencyKey, fingerprint, OK, PaymentView.of(payment));
+    events.statusChanged(payment, null);
+    PaymentView view = PaymentView.of(payment);
+    Entry entry = new Entry(merchantId, idempotencyKey, fingerprint, paymentId, OK, view);
     if (!idempotency.tryInsert(entry, now)) {
       // Claimed meanwhile by an operation on another payment.
       throw keyReused();
     }
-    return new Result(entry.response(), OK, false);
-  }
-
-  private Result replay(Entry attempted) {
-    Entry stored =
-        idempotency
-            .find(attempted.merchantId(), attempted.key())
-            .orElseThrow(() -> new IllegalStateException("Idempotency record disappeared"));
-    return replay(stored, attempted.fingerprint());
-  }
-
-  private static Result replay(Entry stored, String fingerprint) {
-    if (!stored.fingerprint().equals(fingerprint)) {
-      throw keyReused();
-    }
-    return new Result(stored.response(), stored.responseStatus(), true);
+    return new CommandResult<>(view, OK, false);
   }
 
   private static void checkMerchantMayPay(MerchantProfile merchant, Money money) {
@@ -174,7 +163,7 @@ public class PaymentCommandService {
     }
   }
 
-  private static PaymentException keyReused() {
+  static PaymentException keyReused() {
     return new PaymentException(
         Reason.IDEMPOTENCY_KEY_REUSED,
         "This idempotency key was already used for a different request.");

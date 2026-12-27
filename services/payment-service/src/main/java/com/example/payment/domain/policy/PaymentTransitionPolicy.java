@@ -6,12 +6,10 @@ import static com.example.payment.domain.model.PaymentStatus.CAPTURED;
 import static com.example.payment.domain.model.PaymentStatus.CREATED;
 import static com.example.payment.domain.model.PaymentStatus.DECLINED;
 import static com.example.payment.domain.model.PaymentStatus.FAILED_REQUIRES_REVIEW;
-import static com.example.payment.domain.model.PaymentStatus.PARTIALLY_REFUNDED;
 import static com.example.payment.domain.model.PaymentStatus.PENDING_PROCESSOR;
 import static com.example.payment.domain.model.PaymentStatus.PENDING_REVIEW;
 import static com.example.payment.domain.model.PaymentStatus.PENDING_RISK;
 import static com.example.payment.domain.model.PaymentStatus.PROCESSING_UNKNOWN;
-import static com.example.payment.domain.model.PaymentStatus.REFUNDED;
 import static com.example.payment.domain.model.PaymentStatus.VALIDATING;
 
 import com.example.payment.domain.model.PaymentStatus;
@@ -24,7 +22,8 @@ import java.util.Set;
  *
  * <p>Cancellation stops at PENDING_PROCESSOR: from there the provider may already have been asked
  * to move money. For the same reason nothing leads back to PENDING_PROCESSOR from an unknown
- * outcome, which would submit the payment twice.
+ * outcome, which would submit the payment twice. A refund is a separate thing and leaves its
+ * payment CAPTURED.
  */
 public final class PaymentTransitionPolicy {
 
@@ -43,11 +42,9 @@ public final class PaymentTransitionPolicy {
                   Set.of(AUTHORIZED, CAPTURED, DECLINED, FAILED_REQUIRES_REVIEW)),
               Map.entry(FAILED_REQUIRES_REVIEW, Set.of(AUTHORIZED, CAPTURED, DECLINED)),
               Map.entry(AUTHORIZED, Set.of(CAPTURED)),
-              Map.entry(CAPTURED, Set.of(PARTIALLY_REFUNDED, REFUNDED)),
-              Map.entry(PARTIALLY_REFUNDED, Set.of(REFUNDED)),
+              Map.entry(CAPTURED, Set.of()),
               Map.entry(DECLINED, Set.of()),
-              Map.entry(CANCELLED, Set.of()),
-              Map.entry(REFUNDED, Set.of())));
+              Map.entry(CANCELLED, Set.of())));
 
   private PaymentTransitionPolicy() {}
 

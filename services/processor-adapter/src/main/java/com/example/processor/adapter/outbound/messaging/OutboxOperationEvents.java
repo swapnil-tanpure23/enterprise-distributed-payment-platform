@@ -10,11 +10,12 @@ import org.springframework.stereotype.Component;
 @Component
 class OutboxOperationEvents implements OperationEvents {
 
-  record OutcomeUnknown(UUID operationId, UUID paymentId) {}
+  record OutcomeUnknown(UUID operationId, UUID paymentId, String operationType) {}
 
   record Completed(
       UUID operationId,
       UUID paymentId,
+      String operationType,
       String outcome,
       String providerReference,
       String providerResponseCode) {}
@@ -29,13 +30,14 @@ class OutboxOperationEvents implements OperationEvents {
 
   @Override
   public void outcomeUnknown(OperationStore.Claimed claim) {
-    UUID id = claim.charge().operationId();
+    UUID id = claim.operation().operationId();
     append(
         "processor.operation.unknown",
         id,
         claim.version(),
         claim.requestedByEvent(),
-        new OutcomeUnknown(id, claim.charge().paymentId()));
+        new OutcomeUnknown(
+            id, claim.operation().paymentId(), claim.operation().operationType().name()));
   }
 
   @Override
@@ -48,6 +50,7 @@ class OutboxOperationEvents implements OperationEvents {
         new Completed(
             result.operationId(),
             result.paymentId(),
+            result.type().name(),
             result.status().name(),
             result.reference(),
             result.code()));

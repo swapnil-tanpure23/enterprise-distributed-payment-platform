@@ -21,14 +21,17 @@ class PaymentExceptionHandler extends BaseExceptionHandler {
   ResponseEntity<ProblemDetail> onPaymentException(PaymentException e) {
     HttpStatus status =
         switch (e.reason()) {
-          case PAYMENT_NOT_FOUND -> HttpStatus.NOT_FOUND;
+          case PAYMENT_NOT_FOUND, REFUND_NOT_FOUND -> HttpStatus.NOT_FOUND;
           case INVALID_STATE_TRANSITION,
               IDEMPOTENCY_KEY_REUSED,
               DUPLICATE_MERCHANT_REFERENCE,
               CONCURRENT_MODIFICATION ->
               HttpStatus.CONFLICT;
           case MERCHANT_SUSPENDED -> HttpStatus.FORBIDDEN;
-          case CURRENCY_NOT_SUPPORTED, TRANSACTION_LIMIT_EXCEEDED, DAILY_LIMIT_EXCEEDED ->
+          case CURRENCY_NOT_SUPPORTED,
+              TRANSACTION_LIMIT_EXCEEDED,
+              DAILY_LIMIT_EXCEEDED,
+              AMOUNT_EXCEEDS_REFUNDABLE ->
               HttpStatus.UNPROCESSABLE_ENTITY;
         };
     return problem(status, e.reason().name(), e.getMessage());

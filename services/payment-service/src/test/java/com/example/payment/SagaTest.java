@@ -5,11 +5,12 @@ import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.example.payment.MerchantServiceStub.Merchant;
 import com.example.payment.application.PaymentSagaService;
 import com.example.platform.kernel.PublicId;
 import com.example.platform.messaging.EventCodec;
 import com.example.platform.messaging.EventEnvelope;
+import com.example.platform.test.MerchantServiceStub;
+import com.example.platform.test.MerchantServiceStub.Merchant;
 import com.example.platform.test.OpenApiContract;
 import com.example.platform.test.TestDatabase;
 import com.example.platform.test.TestKafka;
@@ -202,6 +203,71 @@ class SagaTest {
     assertThat(commands("processor.commands.v1", operation, 1)).hasSize(1);
   }
 
+  @Test
+  void refundPassesThroughTheProviderAndTheLedger() throws Exception {
+    UUID payment = create();
+    UUID operation = approve(payment);
+    completed(payment, operation, "CAPTURED", "APPROVED");
+    awaitStatus(payment, "CAPTURED");
+    UUID refund = refund(payment);
+    var command = commands("processor.commands.v1", refund, 1).getFirst().data();
+    assertThat(command.path("operationType").asText()).isEqualTo("REFUND");
+    assertThat(command.path("chargeReference").asText()).isEqualTo("sim_123");
+    assertThat(command.has("paymentMethodToken")).isFalse();
+
+    send(
+        PROCESSOR,
+        refund,
+        ofRefund(example("processor.operation.unknown", payment, refund), "operationType"));
+    awaitRefund(refund, "PROCESSING_UNKNOWN");
+    send(
+        PROCESSOR,
+        refund,
+        ofRefund(example("processor.operation.completed", payment, refund), "operationType")
+            .replace("CAPTURED", "REFUNDED"));
+    awaitRefund(refund, "SUCCEEDED");
+    var posting = commands("ledger.commands.v1", refund, 1).getFirst().data();
+    assertThat(posting.path("postingType").asText()).isEqualTo("REFUND");
+    send(
+        LEDGER,
+        refund,
+        ofRefund(example("ledger.posting.completed", payment, refund), "postingType"));
+    settle();
+
+    assertThat(status(payment)).as("the payment itself is untouched").isEqualTo("CAPTURED");
+    assertThat(
+            jdbc.sql("SELECT count(*) FROM refunds WHERE id = :id AND next_request_at IS NULL")
+                .param("id", refund)
+                .query(Long.class)
+                .single())
+        .as("nothing left to ask")
+        .isEqualTo(1);
+    var news = commands("refund.events.v1", refund, 1).getFirst().data();
+    assertThat(news.path("status").asText()).isEqualTo("SUCCEEDED");
+  }
+
+  @Test
+  void outcomesThatMerchantsActOnArePublished() throws Exception {
+    UUID captured = create();
+    completed(captured, approve(captured), "CAPTURED", "APPROVED");
+    UUID declinedByRisk = create();
+    evaluated(declinedByRisk, "DECLINE");
+    UUID declined = create();
+    completed(declined, approve(declined), "DECLINED", "INSUFFICIENT_FUNDS");
+    UUID unresolved = create();
+    completed(unresolved, approve(unresolved), "UNRESOLVED", "OUTCOME_UNRESOLVED");
+    UUID cancelled = create();
+    evaluated(cancelled, "REVIEW");
+    awaitStatus(cancelled, "PENDING_REVIEW");
+    cancel(cancelled);
+
+    assertThat(published(captured)).isEqualTo("CAPTURED null");
+    assertThat(published(declinedByRisk)).isEqualTo("DECLINED RISK_DECLINED");
+    assertThat(published(declined)).isEqualTo("DECLINED INSUFFICIENT_FUNDS");
+    assertThat(published(unresolved)).startsWith("FAILED_REQUIRES_REVIEW");
+    assertThat(published(cancelled)).startsWith("CANCELLED");
+  }
+
   // --- Duplicates, races and contradictions ---
 
   @Test
@@ -304,6 +370,58 @@ class SagaTest {
   }
 
   // --- Helpers ---
+
+  /** The one status change published for a payment, as "status failureCode". */
+  private String published(UUID payment) {
+    var changes =
+        TestKafka.read(
+                "payment.events.v1",
+                1,
+                m ->
+                    payment.toString().equals(m.key())
+                        && m.value().contains("payment.status.changed"))
+            .stream()
+            .map(m -> codec.read(m.value()).data())
+            .toList();
+    assertThat(changes).hasSize(1);
+    var change = changes.getFirst();
+    return change.path("status").asText() + " " + change.path("failureCode").asText();
+  }
+
+  private UUID refund(UUID payment) throws Exception {
+    var response =
+        mvc.perform(
+                post(url(payment) + "/refunds")
+                    .header("Authorization", "ApiKey " + merchant.apiKey())
+                    .header("Idempotency-Key", "refund-" + payment)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"amount\":40,\"reason\":\"CUSTOMER_REQUEST\"}"))
+            .andReturn()
+            .getResponse();
+    assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(202);
+    return PublicId.REFUND
+        .decode(JsonPath.read(response.getContentAsString(), "$.refundId"))
+        .orElseThrow();
+  }
+
+  /** The published examples are about charges. This one becomes about a refund. */
+  private static String ofRefund(String example, String typeField) {
+    return example.replaceFirst(
+        "\"data\"\\s*:\\s*\\{", "\"data\": {\"" + typeField + "\": \"REFUND\",");
+  }
+
+  private void awaitRefund(UUID refund, String expected) {
+    await()
+        .atMost(Duration.ofSeconds(15))
+        .untilAsserted(
+            () ->
+                assertThat(
+                        jdbc.sql("SELECT status FROM refunds WHERE id = :id")
+                            .param("id", refund)
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(expected));
+  }
 
   private UUID create() throws Exception {
     String reference = UUID.randomUUID().toString();

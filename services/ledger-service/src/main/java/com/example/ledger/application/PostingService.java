@@ -28,8 +28,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PostingService {
 
-  public record Capture(
-      UUID operationId, UUID paymentId, UUID merchantId, long amountMinor, CurrencyCode currency) {}
+  /** Money that another service has seen move. */
+  public record Movement(
+      Journal.Type postingType,
+      UUID operationId,
+      UUID paymentId,
+      UUID merchantId,
+      long amountMinor,
+      CurrencyCode currency) {}
 
   public enum Side {
     DEBIT,
@@ -66,20 +72,23 @@ public class PostingService {
     this.clock = clock;
   }
 
-  /** Records a captured payment. A repeated request is answered with the journal it already has. */
+  /**
+   * Records a captured payment or a refund. A repeated request is answered with the journal it
+   * already has.
+   */
   @Transactional
-  public void postCapture(UUID eventId, String requestedBy, Capture capture) {
+  public void postMovement(UUID eventId, String requestedBy, Movement movement) {
     if (!inbox.markProcessed(CONSUMER, eventId)) {
       return;
     }
-    accounts.open(PostingRules.merchantPayable(capture.merchantId(), capture.currency()));
+    accounts.open(PostingRules.merchantPayable(movement.merchantId(), movement.currency()));
     Journal journal =
         post(
-            capture.operationId(),
-            Journal.Type.PAYMENT_CAPTURE,
-            capture.paymentId(),
-            "Payment captured",
-            PostingRules.capture(capture.merchantId(), capture.currency(), capture.amountMinor()),
+            movement.operationId(),
+            movement.postingType(),
+            movement.paymentId(),
+            description(movement),
+            lines(movement),
             requestedBy);
     events.completed(journal, eventId);
   }
@@ -94,6 +103,18 @@ public class PostingService {
         accounts.find(entries.stream().map(Entry::accountCode).distinct().toList());
     List<JournalLine> lines = entries.stream().map(entry -> line(entry, known)).toList();
     return post(operationId, Journal.Type.ADJUSTMENT, paymentId, description, lines, analyst);
+  }
+
+  private static String description(Movement movement) {
+    return movement.postingType() == Journal.Type.REFUND ? "Payment refunded" : "Payment captured";
+  }
+
+  private static List<JournalLine> lines(Movement m) {
+    return switch (m.postingType()) {
+      case PAYMENT_CAPTURE -> PostingRules.capture(m.merchantId(), m.currency(), m.amountMinor());
+      case REFUND -> PostingRules.refund(m.merchantId(), m.currency(), m.amountMinor());
+      case ADJUSTMENT -> throw new IllegalArgumentException("Only a person may post adjustments");
+    };
   }
 
   private Journal post(

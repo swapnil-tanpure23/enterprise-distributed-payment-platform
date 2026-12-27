@@ -50,7 +50,7 @@ class OperationWorker implements DisposableBean {
     try {
       operations.execute(claim);
     } catch (RuntimeException e) { // The lease runs out and the operation is picked up again.
-      LOG.error("Operation {} was interrupted", claim.charge().operationId(), e);
+      LOG.error("Operation {} was interrupted", claim.operation().operationId(), e);
     } finally {
       free.release();
     }

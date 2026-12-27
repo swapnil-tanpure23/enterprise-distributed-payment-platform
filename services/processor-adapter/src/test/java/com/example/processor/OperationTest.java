@@ -11,7 +11,7 @@ import com.example.platform.test.TestKafka;
 import com.example.processor.application.OperationService;
 import com.example.processor.application.OperationStore;
 import com.example.processor.application.OperationStore.Claimed;
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.model.OperationStatus;
 import com.example.processor.domain.port.PaymentProvider;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -91,7 +91,7 @@ class OperationTest {
       int submissions,
       boolean executed,
       boolean unknownFirst) {
-    Charge charge = charge(token);
+    Operation charge = charge(token);
 
     send(charge);
 
@@ -116,7 +116,7 @@ class OperationTest {
 
   @Test
   void repeatedRequestIsAnsweredAgainButChargedOnce() {
-    Charge charge = charge("tok_test_visa_approved");
+    Operation charge = charge("tok_test_visa_approved");
     send(charge);
     events(charge, 1);
 
@@ -128,9 +128,48 @@ class OperationTest {
     assertThat(PROVIDER.submissions(charge.idempotencyKey())).isEqualTo(1);
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    // token of the refunded charge, outcome, code, submissions
+    "tok_test_visa_approved,               REFUNDED,   APPROVED,             1",
+    "tok_test_refund_declined,             DECLINED,   REFUND_REFUSED,       1",
+    "tok_test_refund_transient_error,      REFUNDED,   APPROVED,             3",
+    "tok_test_refund_provider_unavailable, FAILED,     PROVIDER_UNAVAILABLE, 4",
+    "tok_test_refund_response_lost,        REFUNDED,   APPROVED,             1",
+    "tok_test_refund_request_lost,         REFUNDED,   APPROVED,             2",
+    "tok_test_refund_unresolvable,         UNRESOLVED, OUTCOME_UNRESOLVED,   1",
+  })
+  void refundEndsLikeAChargeDoes(String token, String outcome, String code, int submissions) {
+    Operation refund = refund(captured(token), 5_000);
+    send(refund);
+
+    boolean unknownFirst =
+        List.of("response_lost", "request_lost", "unresolvable").stream().anyMatch(token::endsWith);
+    List<EventEnvelope> events = events(refund, unknownFirst ? 2 : 1);
+
+    assertThat(events)
+        .allSatisfy(e -> assertThat(e.data().path("operationType").asText()).isEqualTo("REFUND"));
+    JsonNode result = codec.data(events.getLast(), JsonNode.class);
+    assertThat(result.path("outcome").asText()).isEqualTo(outcome);
+    assertThat(result.path("providerResponseCode").asText()).isEqualTo(code);
+    assertThat(PROVIDER.submissions(refund.idempotencyKey())).isEqualTo(submissions);
+  }
+
+  @Test
+  void repeatedRefundRequestRefundsOnce() {
+    Operation refund = refund(captured("tok_test_visa_approved"), 10_000);
+    send(refund);
+    events(refund, 1);
+
+    send(refund);
+
+    assertThat(events(refund, 2)).hasSize(2);
+    assertThat(PROVIDER.submissions(refund.idempotencyKey())).isEqualTo(1);
+  }
+
   @Test
   void crashDuringASubmissionDoesNotChargeTwice() {
-    Charge charge = charge("tok_test_visa_approved");
+    Operation charge = charge("tok_test_visa_approved");
     provider.submit(charge); // The provider executed it, and then the worker died.
     insert(charge, OperationStatus.IN_FLIGHT);
 
@@ -142,7 +181,7 @@ class OperationTest {
 
   @Test
   void crashBeforeTheSubmissionStillCharges() {
-    Charge charge = charge("tok_test_visa_approved");
+    Operation charge = charge("tok_test_visa_approved");
     insert(charge, OperationStatus.IN_FLIGHT);
 
     EventEnvelope event = events(charge, 1).getLast();
@@ -153,7 +192,7 @@ class OperationTest {
 
   @Test
   void workerThatLostItsClaimCannotRecordAResult() {
-    Charge charge = charge("tok_test_visa_approved");
+    Operation charge = charge("tok_test_visa_approved");
     send(charge);
     events(charge, 1);
     var stale =
@@ -170,7 +209,7 @@ class OperationTest {
 
   @Test
   void concurrentWorkersNeverShareAnOperation() throws Exception {
-    List<Charge> charges =
+    List<Operation> charges =
         IntStream.range(0, 40).mapToObj(i -> charge("tok_test_visa_approved")).toList();
     charges.forEach(charge -> insert(charge, OperationStatus.REQUESTED));
 
@@ -189,7 +228,7 @@ class OperationTest {
       }
     }
 
-    for (Charge charge : charges) {
+    for (Operation charge : charges) {
       await().atMost(Duration.ofSeconds(10)).until(() -> "CAPTURED".equals(status(charge)));
       assertThat(PROVIDER.submissions(charge.idempotencyKey())).isEqualTo(1);
     }
@@ -197,7 +236,7 @@ class OperationTest {
 
   @Test
   void unknownCommandIsSetAsideInsteadOfSkipped() {
-    Charge charge = charge("tok_test_visa_approved");
+    Operation charge = charge("tok_test_visa_approved");
 
     send(charge, "processor.operation.reversed");
 
@@ -212,7 +251,7 @@ class OperationTest {
 
   @Test
   void resultKeepsTheCorrelationAndTraceOfTheRequest() {
-    Charge charge = charge("tok_test_response_lost");
+    Operation charge = charge("tok_test_response_lost");
 
     send(charge);
 
@@ -235,16 +274,34 @@ class OperationTest {
     }
   }
 
-  private static Charge charge(String token) {
-    return new Charge(UUID.randomUUID(), UUID.randomUUID(), 12_550, "INR", token);
+  private static Operation charge(String token) {
+    return new Operation(
+        UUID.randomUUID(), UUID.randomUUID(), Operation.Type.CHARGE, 12_550, "INR", token, null);
+  }
+
+  /** A charge that the provider has captured. Returns its reference. */
+  private String captured(String token) {
+    Operation charge = charge(token);
+    return ((PaymentProvider.Executed) provider.submit(charge)).reference();
+  }
+
+  private static Operation refund(String chargeReference, long amount) {
+    return new Operation(
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        Operation.Type.REFUND,
+        amount,
+        "INR",
+        null,
+        chargeReference);
   }
 
   /** Sends the published example with its own IDs, so these tests follow the contract. */
-  private void send(Charge charge) {
+  private void send(Operation charge) {
     send(charge, "processor.operation.requested");
   }
 
-  private void send(Charge charge, String type) {
+  private void send(Operation charge, String type) {
     String event;
     try (var in =
         OperationTest.class.getResourceAsStream(
@@ -254,7 +311,13 @@ class OperationTest {
               .replaceAll("7fda7b91-0e8f-4c0a-b71b-6f9e30d6f114", UUID.randomUUID().toString())
               .replace("c1b0a5a2-5c0e-4a58-9a5e-3f4c5d6e7f80", charge.operationId().toString())
               .replace("f91a8e00-7d16-4c93-a4f4-13ec5d13a202", charge.paymentId().toString())
-              .replace("tok_test_visa_approved", charge.paymentMethodToken())
+              .replace(
+                  "\"paymentMethodToken\": \"tok_test_visa_approved\"",
+                  charge.paymentMethodToken() != null
+                      ? "\"paymentMethodToken\": \"" + charge.paymentMethodToken() + "\""
+                      : "\"chargeReference\": \"" + charge.chargeReference() + "\"")
+              .replace("CHARGE", charge.operationType().name())
+              .replace("12550", Long.toString(charge.amountMinor()))
               .replace("processor.operation.requested", type);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -270,7 +333,7 @@ class OperationTest {
   }
 
   /** An overdue operation, as a worker would find it. */
-  private void insert(Charge charge, OperationStatus status) {
+  private void insert(Operation charge, OperationStatus status) {
     jdbc.sql(
             """
             INSERT INTO provider_operations (id, internal_operation_id, payment_id,
@@ -289,7 +352,7 @@ class OperationTest {
         .update();
   }
 
-  private String status(Charge charge) {
+  private String status(Operation charge) {
     return jdbc.sql("SELECT status FROM provider_operations WHERE internal_operation_id = :id")
         .param("id", charge.operationId())
         .query(String.class)
@@ -297,7 +360,7 @@ class OperationTest {
         .orElse("missing");
   }
 
-  private List<EventEnvelope> events(Charge charge, int expected) {
+  private List<EventEnvelope> events(Operation charge, int expected) {
     return TestKafka.read(
             "processor.events.v1", expected, m -> charge.operationId().toString().equals(m.key()))
         .stream()

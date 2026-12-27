@@ -20,6 +20,8 @@ public record PaymentView(
     String failureCode,
     long amount,
     CurrencyCode currency,
+    Long refundedAmount,
+    Long pendingRefundAmount,
     CaptureMode captureMode,
     String description,
     Instant createdAt,
@@ -34,9 +36,15 @@ public record PaymentView(
         payment.failureCode(),
         d.money().amountMinor(),
         d.money().currency(),
+        unlessZero(payment.refunded()),
+        unlessZero(payment.refundPending()),
         d.captureMode(),
         d.description(),
         d.createdAt(),
         payment.updatedAt());
+  }
+
+  private static Long unlessZero(long amount) {
+    return amount == 0 ? null : amount;
   }
 }

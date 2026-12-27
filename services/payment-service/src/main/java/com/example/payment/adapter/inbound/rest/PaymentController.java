@@ -5,15 +5,16 @@ import com.example.payment.adapter.inbound.rest.PaymentDtos.PaymentPage;
 import com.example.payment.adapter.inbound.rest.PaymentDtos.PaymentResponse;
 import com.example.payment.adapter.inbound.rest.PaymentDtos.TransitionList;
 import com.example.payment.adapter.inbound.rest.PaymentDtos.TransitionResponse;
-import com.example.payment.application.MerchantProfile;
+import com.example.payment.application.CommandResult;
 import com.example.payment.application.PaymentCommandService;
 import com.example.payment.application.PaymentCommandService.CreatePayment;
-import com.example.payment.application.PaymentCommandService.Result;
 import com.example.payment.application.PaymentQueryService;
+import com.example.payment.application.PaymentView;
 import com.example.payment.domain.model.Money;
 import com.example.payment.domain.model.PaymentStatus;
 import com.example.payment.domain.port.PaymentRepository.Filter;
 import com.example.platform.kernel.PublicId;
+import com.example.platform.merchant.MerchantProfile;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -38,7 +39,7 @@ class PaymentController {
 
   static final String IDEMPOTENCY_KEY = "Idempotency-Key";
   static final String REPLAYED = "Idempotency-Replayed";
-  private static final String KEY_PATTERN = "[A-Za-z0-9._:-]{1,160}";
+  static final String KEY_PATTERN = "[A-Za-z0-9._:-]{1,160}";
 
   private final PaymentCommandService commands;
   private final PaymentQueryService queries;
@@ -113,7 +114,8 @@ class PaymentController {
         page.next() == null ? null : CursorCodec.encode(page.next()));
   }
 
-  private ResponseEntity<PaymentResponse> respond(String operation, Result result) {
+  private ResponseEntity<PaymentResponse> respond(
+      String operation, CommandResult<PaymentView> result) {
     meters
         .counter(
             "payments.commands",
@@ -124,10 +126,10 @@ class PaymentController {
         .increment();
     return ResponseEntity.status(result.responseStatus())
         .header(REPLAYED, Boolean.toString(result.replayed()))
-        .body(PaymentResponse.from(result.payment()));
+        .body(PaymentResponse.from(result.body()));
   }
 
-  private static UUID id(String paymentId) {
+  static UUID id(String paymentId) {
     return PublicId.PAYMENT.decode(paymentId).orElseThrow(PaymentQueryService::paymentNotFound);
   }
 }

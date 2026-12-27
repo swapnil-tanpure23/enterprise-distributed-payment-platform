@@ -36,6 +36,8 @@ public final class Payment {
   private String providerReference;
   private String failureCode;
   private int transitionCount;
+  private long refunded;
+  private long refundPending;
 
   private Payment(
       Details details, PaymentStatus status, long version, int transitionCount, Instant updatedAt) {
@@ -64,10 +66,14 @@ public final class Payment {
       String failureCode,
       long version,
       int transitionCount,
+      long refunded,
+      long refundPending,
       Instant updatedAt) {
     Payment payment = new Payment(details, status, version, transitionCount, updatedAt);
     payment.providerReference = providerReference;
     payment.failureCode = failureCode;
+    payment.refunded = refunded;
+    payment.refundPending = refundPending;
     return payment;
   }
 
@@ -111,6 +117,38 @@ public final class Payment {
       providerOutcomeUnknown(now);
     }
     transitionTo(PaymentStatus.FAILED_REQUIRES_REVIEW, "OUTCOME_UNRESOLVED", now);
+  }
+
+  /**
+   * Sets part of the captured amount aside for a refund. Refunds still under way count in full, so
+   * that all of them together can never exceed what was captured.
+   */
+  public void reserveRefund(long amountMinor, Instant now) {
+    if (status != PaymentStatus.CAPTURED) {
+      throw new PaymentException(
+          PaymentException.Reason.INVALID_STATE_TRANSITION,
+          "Only a captured payment can be refunded. This one is " + status + ".");
+    }
+    long refundable = details.money().amountMinor() - refunded - refundPending;
+    if (amountMinor > refundable) {
+      throw new PaymentException(
+          PaymentException.Reason.AMOUNT_EXCEEDS_REFUNDABLE,
+          "At most " + refundable + " of this payment can still be refunded.");
+    }
+    refundPending += amountMinor;
+    updatedAt = now;
+  }
+
+  public void refundSucceeded(long amountMinor, Instant now) {
+    refundPending -= amountMinor;
+    refunded += amountMinor;
+    updatedAt = now;
+  }
+
+  /** The money stayed where it was and can be refunded again. */
+  public void refundFailed(long amountMinor, Instant now) {
+    refundPending -= amountMinor;
+    updatedAt = now;
   }
 
   private void transitionTo(PaymentStatus next, String reasonCode, Instant now) {
@@ -158,6 +196,16 @@ public final class Payment {
   /** Why the payment was declined, or null. */
   public String failureCode() {
     return failureCode;
+  }
+
+  /** What the merchant's customer has got back. */
+  public long refunded() {
+    return refunded;
+  }
+
+  /** Set aside for refunds that have no final outcome yet. */
+  public long refundPending() {
+    return refundPending;
   }
 
   /** Transitions made since this instance was created or loaded. */

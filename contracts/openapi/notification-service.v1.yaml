@@ -1,0 +1,349 @@
+openapi: 3.1.0
+info:
+  title: Notification Service API
+  version: 1.0.0
+  description: >
+    Webhooks for merchants. A webhook is a POST with the body described by WebhookBody. Any 2xx
+    answer accepts it. Anything else, a redirect included, is retried for most of a day.
+    Webhooks can arrive more than once and in any order. Requests are signed as described at
+    standardwebhooks.com, with the headers webhook-id, webhook-timestamp and webhook-signature.
+    Receivers must check the signature, refuse timestamps more than five minutes off, and ignore a
+    webhook-id they have already handled.
+servers:
+  - url: http://localhost:8086
+security:
+  - merchantApiKey: []
+paths:
+  /api/v1/webhook-endpoints:
+    post:
+      operationId: createWebhookEndpoint
+      summary: Add an endpoint. It receives nothing until it is verified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateWebhookEndpointRequest' }
+      responses:
+        '201':
+          description: Created. This answer is the only one that contains the secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointWithSecret' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listWebhookEndpoints
+      summary: List the merchant's endpoints
+      responses:
+        '200':
+          description: The endpoints
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-endpoints/{endpointId}:
+    get:
+      operationId: getWebhookEndpoint
+      summary: Read an endpoint
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '200':
+          description: The endpoint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteWebhookEndpoint
+      summary: Delete an endpoint and cancel what is still to be delivered to it
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '204':
+          description: Deleted
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-endpoints/{endpointId}/verify:
+    post:
+      description: >
+        Sends a webhook of type webhook.verification. The endpoint must answer it with JSON that
+        repeats data.challenge, like {"challenge":"..."}. It then becomes ACTIVE.
+      operationId: verifyWebhookEndpoint
+      summary: Prove that the endpoint wants our webhooks
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '200':
+          description: Verified, now or earlier
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-endpoints/{endpointId}/rotate-secret:
+    post:
+      description: >
+        For 24 hours, webhooks carry a signature of the old secret too. Rotating again in that time
+        ends the overlap of the oldest one.
+      operationId: rotateWebhookSecret
+      summary: Replace the signing secret
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '200':
+          description: The endpoint with its new secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointWithSecret' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      summary: List deliveries, newest first
+      parameters:
+        - { name: endpointId, in: query, schema: { $ref: '#/components/schemas/EndpointId' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/DeliveryStatus' } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDeliveryPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-deliveries/{deliveryId}:
+    get:
+      operationId: getWebhookDelivery
+      summary: Read a delivery with all its attempts
+      parameters:
+        - $ref: '#/components/parameters/DeliveryId'
+      responses:
+        '200':
+          description: The delivery
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhook-deliveries/{deliveryId}/replay:
+    post:
+      description: >
+        Works for every delivery that is not pending, as long as its endpoint exists. The webhook has the same body and webhook-id as
+        before, and a new timestamp and signature. Every replay is audited.
+      operationId: replayWebhookDelivery
+      summary: Send a finished delivery again
+      parameters:
+        - $ref: '#/components/parameters/DeliveryId'
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    merchantApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'ApiKey <prefix>.<secret>'
+  parameters:
+    EndpointId:
+      name: endpointId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/EndpointId' }
+    DeliveryId:
+      name: deliveryId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/DeliveryId' }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    EndpointId: { type: string, pattern: '^whe_[0-9A-HJKMNP-TV-Z]{26}$' }
+    DeliveryId: { type: string, pattern: '^whd_[0-9A-HJKMNP-TV-Z]{26}$' }
+    EventId: { type: string, pattern: '^evt_[0-9A-HJKMNP-TV-Z]{26}$' }
+    EventType:
+      type: string
+      enum:
+        - payment.captured
+        - payment.declined
+        - payment.cancelled
+        - payment.requires_review
+        - refund.succeeded
+        - refund.declined
+        - refund.requires_review
+    DeliveryStatus: { type: string, enum: [PENDING, DELIVERED, FAILED, CANCELLED] }
+    ErrorCode:
+      type: string
+      description: HOST_NOT_ALLOWED means that the host has no address or one that is not public.
+      enum:
+        - HTTP_ERROR
+        - TIMEOUT
+        - CONNECTION_FAILED
+        - TLS_FAILED
+        - HOST_NOT_ALLOWED
+        - NO_VALID_ANSWER
+    CreateWebhookEndpointRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          maxLength: 2000
+          description: https on port 443, with a public domain name and without credentials
+    WebhookEndpoint:
+      type: object
+      additionalProperties: false
+      required: [endpointId, url, status, createdAt, updatedAt]
+      properties:
+        endpointId: { $ref: '#/components/schemas/EndpointId' }
+        url: { type: string }
+        status: { type: string, enum: [PENDING_VERIFICATION, ACTIVE] }
+        previousSecretExpiresAt:
+          type: string
+          format: date-time
+          description: Until when the secret before the last rotation signs too
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WebhookEndpointWithSecret:
+      type: object
+      additionalProperties: false
+      required: [endpointId, url, status, secret, createdAt, updatedAt]
+      properties:
+        endpointId: { $ref: '#/components/schemas/EndpointId' }
+        url: { type: string }
+        status: { type: string, enum: [PENDING_VERIFICATION, ACTIVE] }
+        previousSecretExpiresAt:
+          type: string
+          format: date-time
+          description: Until when the secret before the last rotation signs too
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        secret: { type: string, pattern: '^whsec_[A-Za-z0-9+/]{43}=$' }
+    WebhookEndpointList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebhookEndpoint' } }
+    WebhookAttempt:
+      type: object
+      additionalProperties: false
+      required: [number, attemptedAt, durationMs]
+      properties:
+        number:
+          type: integer
+          minimum: 1
+          description: A gap means that the service was interrupted during that attempt.
+        attemptedAt: { type: string, format: date-time }
+        durationMs: { type: integer, minimum: 0 }
+        httpStatus: { type: integer }
+        errorCode: { $ref: '#/components/schemas/ErrorCode' }
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required: [deliveryId, endpointId, eventId, eventType, status, attemptCount, createdAt]
+      properties:
+        deliveryId: { $ref: '#/components/schemas/DeliveryId' }
+        endpointId: { $ref: '#/components/schemas/EndpointId' }
+        eventId: { $ref: '#/components/schemas/EventId' }
+        eventType: { $ref: '#/components/schemas/EventType' }
+        status: { $ref: '#/components/schemas/DeliveryStatus' }
+        attemptCount: { type: integer, minimum: 0 }
+        nextAttemptAt: { type: string, format: date-time }
+        lastHttpStatus: { type: integer }
+        lastErrorCode: { $ref: '#/components/schemas/ErrorCode' }
+        createdAt: { type: string, format: date-time }
+        deliveredAt: { type: string, format: date-time }
+        attempts:
+          type: array
+          description: Only when a single delivery is read
+          items: { $ref: '#/components/schemas/WebhookAttempt' }
+    WebhookDeliveryPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } }
+        nextCursor: { type: string }
+    WebhookBody:
+      type: object
+      additionalProperties: false
+      required: [type, timestamp, data]
+      properties:
+        type: { $ref: '#/components/schemas/EventType' }
+        timestamp: { type: string, format: date-time, description: When it happened }
+        data:
+          type: object
+          additionalProperties: false
+          required: [paymentId, merchantReference, status, amount, currency]
+          properties:
+            refundId:
+              type: string
+              pattern: '^ref_[0-9A-HJKMNP-TV-Z]{26}$'
+              description: Present in refund webhooks
+            paymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+            merchantReference: { type: string }
+            status:
+              type: string
+              enum: [CAPTURED, DECLINED, CANCELLED, FAILED_REQUIRES_REVIEW, SUCCEEDED]
+            failureCode: { type: string }
+            amount: { type: integer, format: int64, minimum: 1 }
+            currency: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, correlationId]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code:
+          type: string
+          description: >
+            Stable and machine-readable. Webhook rules: ENDPOINT_NOT_FOUND, DELIVERY_NOT_FOUND,
+            URL_NOT_ALLOWED, DUPLICATE_ENDPOINT, TOO_MANY_ENDPOINTS, ENDPOINT_NOT_ACTIVE,
+            VERIFICATION_FAILED, VERIFICATION_TOO_SOON, DELIVERY_PENDING. General:
+            VALIDATION_FAILED, MALFORMED_REQUEST, UNAUTHENTICATED, ACCESS_DENIED,
+            REQUEST_TOO_LARGE, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR.
+        correlationId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }

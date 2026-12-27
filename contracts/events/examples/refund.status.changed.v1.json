@@ -1,0 +1,23 @@
+{
+  "eventId": "7fda7b91-0e8f-4c0a-b71b-6f9e30d6f120",
+  "eventType": "refund.status.changed",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-24T12:00:49Z",
+  "producer": "payment-service",
+  "aggregateType": "Refund",
+  "aggregateId": "5b0e2d3c-4f6a-4b8e-9c1d-2a3b4c5d6e7f",
+  "aggregateVersion": 1,
+  "correlationId": "corr-123",
+  "causationId": "7fda7b91-0e8f-4c0a-b71b-6f9e30d6f116",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "data": {
+    "refundId": "5b0e2d3c-4f6a-4b8e-9c1d-2a3b4c5d6e7f",
+    "paymentId": "f91a8e00-7d16-4c93-a4f4-13ec5d13a202",
+    "merchantId": "2e5c1f0a-93b7-4d0e-8a55-0d7c6f1b9e34",
+    "merchantReference": "ORDER-2026-00091",
+    "status": "SUCCEEDED",
+    "failureCode": null,
+    "amountMinor": 2500,
+    "currency": "INR"
+  }
+}

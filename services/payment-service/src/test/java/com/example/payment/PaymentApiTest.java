@@ -4,8 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.example.payment.MerchantServiceStub.Merchant;
 import com.example.platform.kernel.PublicId;
+import com.example.platform.test.MerchantServiceStub;
+import com.example.platform.test.MerchantServiceStub.Merchant;
 import com.example.platform.test.OpenApiContract;
 import com.example.platform.test.TestDatabase;
 import com.jayway.jsonpath.JsonPath;

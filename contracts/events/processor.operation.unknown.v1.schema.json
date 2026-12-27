@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "processor.operation.unknown",
-  "description": "The provider was asked and no answer arrived. The charge may or may not have happened, and the adapter is finding out. Topic processor.events.v1, keyed by operation ID.",
+  "description": "The provider was asked and no answer arrived. The operation may or may not have happened, and the adapter is finding out. Topic processor.events.v1, keyed by operation ID.",
   "$ref": "event-envelope.v1.schema.json",
   "properties": {
     "eventType": {
@@ -27,6 +27,13 @@
         "paymentId": {
           "type": "string",
           "format": "uuid"
+        },
+        "operationType": {
+          "description": "Absent means CHARGE.",
+          "enum": [
+            "CHARGE",
+            "REFUND"
+          ]
         }
       }
     }

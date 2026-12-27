@@ -9,7 +9,7 @@ import org.springframework.validation.annotation.Validated;
 /**
  * @param concurrency most provider calls at once
  * @param lease how long a worker may hold an operation; longer than a lookup and a submission take
- * @param maxSubmissions tries before a charge that never happened is given up
+ * @param maxSubmissions tries before an operation that never happened is given up
  * @param maxLookups tries before an unknown outcome is handed to a person
  */
 @Validated

@@ -1,7 +1,7 @@
 package com.example.ledger.adapter.inbound.kafka;
 
 import com.example.ledger.application.PostingService;
-import com.example.ledger.application.PostingService.Capture;
+import com.example.ledger.application.PostingService.Movement;
 import com.example.platform.kernel.CorrelationId;
 import com.example.platform.messaging.EventCodec;
 import com.example.platform.messaging.EventEnvelope;
@@ -31,10 +31,9 @@ class PostingListener {
       // Unlike an event, a command must not be skipped: someone waits for its result.
       throw new IllegalStateException("Unsupported command " + event.eventType());
     }
-    // The schema allows PAYMENT_CAPTURE only, so any other posting type is dead-lettered here.
-    Capture capture = codec.data(event, Capture.class);
+    Movement movement = codec.data(event, Movement.class);
     CorrelationId.runWith(
         event.correlationId(),
-        () -> postings.postCapture(event.eventId(), event.producer(), capture));
+        () -> postings.postMovement(event.eventId(), event.producer(), movement));
   }
 }

@@ -31,6 +31,6 @@ foreach ($entry in $entries) {
 Remove-Item $pidFile
 
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in 15432, 19092, 19093, 18080, 8081, 8082, 8083, 8085, 9081, 9082, 9083, 9084, 9085 } |
+    Where-Object { $_.LocalPort -in 15432, 19092, 19093, 18080, 8081, 8082, 8083, 8085, 8086, 9081, 9082, 9083, 9084, 9085, 9086 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "Still listening on ports: $($busy -join ', ')" }

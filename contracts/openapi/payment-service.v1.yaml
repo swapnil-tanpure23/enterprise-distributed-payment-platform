@@ -110,6 +110,64 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/refunds:
+    post:
+      operationId: createRefund
+      summary: Give back part or all of a captured payment
+      description: >
+        Refunds that are still under way count towards the refundable amount. The payment itself
+        stays CAPTURED. A suspended merchant can still refund.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRefundRequest' }
+      responses:
+        '202':
+          description: Accepted, not necessarily refunded yet
+          headers:
+            Idempotency-Replayed: { $ref: '#/components/headers/IdempotencyReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listRefunds
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: The latest 100 refunds of the payment, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{paymentId}/refunds/{refundId}:
+    get:
+      operationId: getRefund
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - name: refundId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/RefundId' }
+      responses:
+        '200':
+          description: The refund
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     merchantApiKey:
@@ -143,6 +201,7 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
     PaymentId: { type: string, pattern: '^pay_[0-9A-HJKMNP-TV-Z]{26}$' }
+    RefundId: { type: string, pattern: '^ref_[0-9A-HJKMNP-TV-Z]{26}$' }
     CurrencyCode: { type: string, enum: [INR, USD, EUR, GBP, JPY] }
     PaymentStatus:
       type: string
@@ -158,8 +217,6 @@ components:
         - DECLINED
         - CANCELLED
         - FAILED_REQUIRES_REVIEW
-        - PARTIALLY_REFUNDED
-        - REFUNDED
     CreatePaymentRequest:
       type: object
       additionalProperties: false
@@ -204,11 +261,71 @@ components:
             code such as INSUFFICIENT_FUNDS.
         amount: { type: integer, format: int64, minimum: 1 }
         currency: { $ref: '#/components/schemas/CurrencyCode' }
+        refundedAmount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Given back so far. Absent while nothing was.
+        pendingRefundAmount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Set aside for refunds without a final outcome. Absent when there are none.
         captureMode: { type: string, enum: [AUTOMATIC] }
         description: { type: string }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         statusUrl: { type: string }
+    RefundReason:
+      type: string
+      enum: [CUSTOMER_REQUEST, DUPLICATE_PAYMENT, FRAUD, OTHER]
+    CreateRefundRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, reason]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: Minor units, in the currency of the payment
+        reason: { $ref: '#/components/schemas/RefundReason' }
+    Refund:
+      type: object
+      additionalProperties: false
+      required:
+        - refundId
+        - paymentId
+        - status
+        - amount
+        - currency
+        - reason
+        - createdAt
+        - updatedAt
+        - statusUrl
+      properties:
+        refundId: { $ref: '#/components/schemas/RefundId' }
+        paymentId: { $ref: '#/components/schemas/PaymentId' }
+        status:
+          type: string
+          enum: [PENDING_PROCESSOR, PROCESSING_UNKNOWN, SUCCEEDED, DECLINED, FAILED_REQUIRES_REVIEW]
+        failureCode:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{0,79}$'
+          description: Present on declined refunds
+        amount: { type: integer, format: int64, minimum: 1 }
+        currency: { $ref: '#/components/schemas/CurrencyCode' }
+        reason: { $ref: '#/components/schemas/RefundReason' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        statusUrl: { type: string }
+    RefundList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Refund' } }
     PaymentPage:
       type: object
       additionalProperties: false
@@ -247,9 +364,9 @@ components:
             Stable and machine-readable. Payment rules: IDEMPOTENCY_KEY_REUSED, PAYMENT_NOT_FOUND,
             INVALID_STATE_TRANSITION, DUPLICATE_MERCHANT_REFERENCE, MERCHANT_SUSPENDED,
             CURRENCY_NOT_SUPPORTED, TRANSACTION_LIMIT_EXCEEDED, DAILY_LIMIT_EXCEEDED,
-            CONCURRENT_MODIFICATION. General: VALIDATION_FAILED, MALFORMED_REQUEST,
-            UNAUTHENTICATED, ACCESS_DENIED, REQUEST_TOO_LARGE,
-            DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR.
+            CONCURRENT_MODIFICATION, REFUND_NOT_FOUND, AMOUNT_EXCEEDS_REFUNDABLE.
+            General: VALIDATION_FAILED, MALFORMED_REQUEST, UNAUTHENTICATED, ACCESS_DENIED,
+            REQUEST_TOO_LARGE, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR.
         correlationId: { type: string }
         errors:
           type: array

@@ -4,12 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.example.payment.MerchantServiceStub.Merchant;
 import com.example.platform.messaging.EventCodec;
 import com.example.platform.messaging.Outbox;
 import com.example.platform.messaging.OutboxProperties;
 import com.example.platform.messaging.OutboxRelay;
 import com.example.platform.messaging.OutboxStore;
+import com.example.platform.test.MerchantServiceStub;
+import com.example.platform.test.MerchantServiceStub.Merchant;
 import com.example.platform.test.TestDatabase;
 import com.example.platform.test.TestKafka;
 import com.fasterxml.jackson.databind.JsonNode;

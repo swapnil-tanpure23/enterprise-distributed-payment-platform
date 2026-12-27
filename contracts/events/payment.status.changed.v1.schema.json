@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "payment.status.changed",
+  "description": "A payment reached a state that merchants act on. The other states are only visible through the API. Topic payment.events.v1, keyed by payment ID.",
+  "$ref": "event-envelope.v1.schema.json",
+  "properties": {
+    "eventType": {
+      "const": "payment.status.changed"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "aggregateType": {
+      "const": "Payment"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "paymentId",
+        "merchantId",
+        "merchantReference",
+        "status",
+        "amountMinor",
+        "currency"
+      ],
+      "properties": {
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantReference": {
+          "description": "The merchant's own order reference.",
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "enum": [
+            "CAPTURED",
+            "DECLINED",
+            "CANCELLED",
+            "FAILED_REQUIRES_REVIEW"
+          ]
+        },
+        "failureCode": {
+          "description": "Set when declined.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z][A-Z0-9_]{0,79}$"
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    }
+  }
+}

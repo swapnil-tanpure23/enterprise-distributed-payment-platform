@@ -53,3 +53,6 @@ app:
     - username: payment-service
       password: ${PAYMENT_SERVICE_PASSWORD}
       role: SERVICE
+    - username: notification-service
+      password: ${NOTIFICATION_SERVICE_PASSWORD}
+      role: SERVICE

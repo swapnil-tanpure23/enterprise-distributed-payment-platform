@@ -1,7 +1,6 @@
-package com.example.payment;
+package com.example.platform.test;
 
 import com.example.platform.kernel.CurrencyCode;
-import com.example.platform.test.OpenApiContract;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -21,9 +20,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Stands in for Merchant Service over real HTTP. Every answer is checked against Merchant Service's
  * published contract, so the stub cannot drift from the real one.
  */
-final class MerchantServiceStub {
+public final class MerchantServiceStub {
 
-  record Merchant(
+  public record Merchant(
       UUID id,
       String apiKey,
       String status,
@@ -36,10 +35,10 @@ final class MerchantServiceStub {
 
   private final Map<String, Merchant> byKey = new ConcurrentHashMap<>();
   private final HttpServer server;
-  final AtomicInteger calls = new AtomicInteger();
-  volatile boolean failing;
+  public final AtomicInteger calls = new AtomicInteger();
+  public volatile boolean failing;
 
-  MerchantServiceStub() {
+  public MerchantServiceStub() {
     try {
       server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     } catch (IOException e) {
@@ -61,11 +60,11 @@ final class MerchantServiceStub {
     server.start();
   }
 
-  String baseUrl() {
+  public String baseUrl() {
     return "http://localhost:" + server.getAddress().getPort();
   }
 
-  Merchant merchant(long perTransaction, long daily) {
+  public Merchant merchant(long perTransaction, long daily) {
     byte[] prefix = new byte[6];
     byte[] secret = new byte[32];
     RANDOM.nextBytes(prefix);
@@ -79,7 +78,7 @@ final class MerchantServiceStub {
         new Merchant(UUID.randomUUID(), key, "ACTIVE", CurrencyCode.INR, perTransaction, daily));
   }
 
-  Merchant put(Merchant merchant) {
+  public Merchant put(Merchant merchant) {
     byKey.put(merchant.apiKey(), merchant);
     return merchant;
   }

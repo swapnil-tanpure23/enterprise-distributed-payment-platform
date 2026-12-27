@@ -11,7 +11,11 @@ import java.util.UUID;
 public enum PublicId {
   PAYMENT("pay_"),
   MERCHANT("mer_"),
-  CREDENTIAL("crd_");
+  CREDENTIAL("crd_"),
+  REFUND("ref_"),
+  EVENT("evt_"),
+  WEBHOOK_ENDPOINT("whe_"),
+  WEBHOOK_DELIVERY("whd_");
 
   private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   private static final int ENCODED_LENGTH = 26;

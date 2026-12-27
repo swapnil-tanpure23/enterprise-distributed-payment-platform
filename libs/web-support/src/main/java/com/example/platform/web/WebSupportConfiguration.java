@@ -6,10 +6,16 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.core.env.ConfigurableEnvironment;
 
 /** Import this from a service to get the shared HTTP behaviour. */
 @Configuration(proxyBeanMethods = false)
 public class WebSupportConfiguration {
+
+  @Bean
+  static RequiredConfiguration requiredConfiguration(ConfigurableEnvironment environment) {
+    return new RequiredConfiguration(environment);
+  }
 
   @Bean
   ProblemWriter problemWriter(ObjectMapper objectMapper) {

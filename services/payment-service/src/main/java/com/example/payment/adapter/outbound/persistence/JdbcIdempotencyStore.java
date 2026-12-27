@@ -2,8 +2,10 @@ package com.example.payment.adapter.outbound.persistence;
 
 import static java.time.ZoneOffset.UTC;
 
+import com.example.payment.application.CommandResult;
 import com.example.payment.application.IdempotencyStore;
-import com.example.payment.application.PaymentView;
+import com.example.payment.domain.exception.PaymentException;
+import com.example.payment.domain.exception.PaymentException.Reason;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -36,7 +38,7 @@ class JdbcIdempotencyStore implements IdempotencyStore {
             .param("merchantId", entry.merchantId())
             .param("key", entry.key())
             .param("fingerprint", entry.fingerprint())
-            .param("resourceId", entry.response().id())
+            .param("resourceId", entry.resourceId())
             .param("status", entry.responseStatus())
             .param("body", write(entry.response()))
             .param("now", now.atOffset(UTC))
@@ -45,7 +47,8 @@ class JdbcIdempotencyStore implements IdempotencyStore {
   }
 
   @Override
-  public Optional<Entry> find(UUID merchantId, String key) {
+  public <T> Optional<CommandResult<T>> replay(
+      UUID merchantId, String key, String fingerprint, Class<T> responseType) {
     return jdbc.sql(
             """
             SELECT request_fingerprint, response_status, response_body FROM idempotency_records
@@ -54,27 +57,31 @@ class JdbcIdempotencyStore implements IdempotencyStore {
         .param("merchantId", merchantId)
         .param("key", key)
         .query(
-            (rs, row) ->
-                new Entry(
-                    merchantId,
-                    key,
-                    rs.getString("request_fingerprint"),
-                    rs.getInt("response_status"),
-                    read(rs.getString("response_body"))))
+            (rs, row) -> {
+              if (!rs.getString("request_fingerprint").equals(fingerprint)) {
+                throw new PaymentException(
+                    Reason.IDEMPOTENCY_KEY_REUSED,
+                    "This idempotency key was already used for a different request.");
+              }
+              return new CommandResult<>(
+                  read(rs.getString("response_body"), responseType),
+                  rs.getInt("response_status"),
+                  true);
+            })
         .optional();
   }
 
-  private String write(PaymentView view) {
+  private String write(Object response) {
     try {
-      return json.writeValueAsString(view);
+      return json.writeValueAsString(response);
     } catch (JsonProcessingException e) {
-      throw new IllegalStateException("Payment view is not serializable", e);
+      throw new IllegalStateException("The response is not serializable", e);
     }
   }
 
-  private PaymentView read(String body) {
+  private <T> T read(String body, Class<T> type) {
     try {
-      return json.readValue(body, PaymentView.class);
+      return json.readValue(body, type);
     } catch (JsonProcessingException e) {
       throw new IllegalStateException("Stored idempotent response is unreadable", e);
     }

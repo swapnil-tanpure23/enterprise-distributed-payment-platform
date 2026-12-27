@@ -2,7 +2,7 @@ package com.example.processor.adapter.outbound.persistence;
 
 import com.example.platform.kernel.UuidV7;
 import com.example.processor.application.OperationStore;
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.model.OperationStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -26,29 +26,31 @@ class JdbcOperationStore implements OperationStore {
   }
 
   @Override
-  public boolean insert(NewOperation operation) {
-    Charge charge = operation.charge();
+  public boolean insert(NewOperation request) {
+    Operation operation = request.operation();
     return jdbc.sql(
                 """
                 INSERT INTO provider_operations (id, internal_operation_id, payment_id,
                     operation_type, amount_minor, currency, payment_method_token_ref,
-                    provider_name, provider_idempotency_key, status, next_attempt_at,
+                    charge_reference, provider_name, provider_idempotency_key, status, next_attempt_at,
                     correlation_id, traceparent, requested_by_event)
-                VALUES (:id, :operationId, :paymentId, 'CHARGE', :amount, :currency, :token,
-                    :provider, :key, 'REQUESTED', now(), :correlationId, :traceparent, :event)
+                VALUES (:id, :operationId, :paymentId, :type, :amount, :currency, :token,
+                    :chargeReference, :provider, :key, 'REQUESTED', now(), :correlationId, :traceparent, :event)
                 ON CONFLICT (internal_operation_id) DO NOTHING
                 """)
             .param("id", UuidV7.generate(clock.instant()))
-            .param("operationId", charge.operationId())
-            .param("paymentId", charge.paymentId())
-            .param("amount", charge.amountMinor())
-            .param("currency", charge.currency())
-            .param("token", charge.paymentMethodToken())
-            .param("provider", operation.provider())
-            .param("key", charge.idempotencyKey())
-            .param("correlationId", operation.correlationId())
-            .param("traceparent", operation.traceparent())
-            .param("event", operation.requestedByEvent())
+            .param("operationId", operation.operationId())
+            .param("paymentId", operation.paymentId())
+            .param("type", operation.operationType().name())
+            .param("chargeReference", operation.chargeReference())
+            .param("amount", operation.amountMinor())
+            .param("currency", operation.currency())
+            .param("token", operation.paymentMethodToken())
+            .param("provider", request.provider())
+            .param("key", operation.idempotencyKey())
+            .param("correlationId", request.correlationId())
+            .param("traceparent", request.traceparent())
+            .param("event", request.requestedByEvent())
             .update()
         == 1;
   }
@@ -66,6 +68,7 @@ class JdbcOperationStore implements OperationStore {
                 new Finished(
                     operationId,
                     rs.getObject("payment_id", UUID.class),
+                    Operation.Type.valueOf(rs.getString("operation_type")),
                     OperationStatus.valueOf(rs.getString("status")),
                     rs.getString("provider_reference"),
                     rs.getString("response_code"),
@@ -115,7 +118,7 @@ class JdbcOperationStore implements OperationStore {
                 """)
             .param("status", status.name())
             .param("delay", delay.toMillis() / 1000.0)
-            .param("id", claim.charge().operationId())
+            .param("id", claim.operation().operationId())
             .param("version", claim.version())
             .update()
         == 1;
@@ -134,7 +137,7 @@ class JdbcOperationStore implements OperationStore {
             .param("status", status.name())
             .param("reference", reference)
             .param("code", code)
-            .param("id", claim.charge().operationId())
+            .param("id", claim.operation().operationId())
             .param("version", claim.version())
             .update()
         == 1;
@@ -142,12 +145,14 @@ class JdbcOperationStore implements OperationStore {
 
   private static Claimed mapClaimed(ResultSet rs, int row) throws SQLException {
     return new Claimed(
-        new Charge(
+        new Operation(
             rs.getObject("internal_operation_id", UUID.class),
             rs.getObject("payment_id", UUID.class),
+            Operation.Type.valueOf(rs.getString("operation_type")),
             rs.getLong("amount_minor"),
             rs.getString("currency"),
-            rs.getString("payment_method_token_ref")),
+            rs.getString("payment_method_token_ref"),
+            rs.getString("charge_reference")),
         OperationStatus.valueOf(rs.getString("status")),
         rs.getInt("attempts"),
         rs.getLong("version"),

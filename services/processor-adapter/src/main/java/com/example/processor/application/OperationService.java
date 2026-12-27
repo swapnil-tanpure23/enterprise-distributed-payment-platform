@@ -6,7 +6,7 @@ import com.example.platform.messaging.Inbox;
 import com.example.processor.application.OperationStore.Claimed;
 import com.example.processor.application.OperationStore.Finished;
 import com.example.processor.application.OperationStore.NewOperation;
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.model.OperationStatus;
 import com.example.processor.domain.port.PaymentProvider;
 import com.example.processor.domain.port.PaymentProvider.Ambiguous;
@@ -25,11 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Executes each charge at most once.
+ * Executes each charge and refund at most once.
  *
  * <p>No transaction is open while the provider is called: a claim is saved first, and the result in
- * a second transaction. Once a charge may have happened, its operation is UNKNOWN and is only
- * submitted again after the provider said it does not know it, and then under the same key.
+ * a second transaction. Once an operation may have happened, it is UNKNOWN and is only submitted
+ * again after the provider said it does not know it, and then under the same key.
  */
 @Service
 public class OperationService {
@@ -62,23 +62,25 @@ public class OperationService {
     this.properties = properties;
   }
 
-  /** Accepts a charge for execution. A repeated request gets the known result, if there is one. */
+  /**
+   * Accepts an operation for execution. A repeated request gets the known result, if there is one.
+   */
   @Transactional
-  public void request(UUID eventId, Charge charge) {
+  public void request(UUID eventId, Operation operation) {
     if (!inbox.markProcessed(CONSUMER, eventId)) {
       return;
     }
     boolean added =
         operations.insert(
             new NewOperation(
-                charge,
+                operation,
                 provider.name(),
                 CorrelationId.current(),
                 background.currentTrace(),
                 eventId));
     if (!added) {
       operations
-          .findFinished(charge.operationId())
+          .findFinished(operation.operationId())
           .ifPresent(result -> events.completed(result, eventId));
     }
   }
@@ -97,19 +99,20 @@ public class OperationService {
           Result result = attempt(claim);
           boolean saved = Boolean.TRUE.equals(transactions.execute(tx -> save(claim, result)));
           if (!saved) {
-            LOG.warn("Operation {} was taken over by another worker", claim.charge().operationId());
+            LOG.warn(
+                "Operation {} was taken over by another worker", claim.operation().operationId());
           }
         });
   }
 
   private Result attempt(Claimed claim) {
     if (claim.status() == OperationStatus.IN_FLIGHT) {
-      return provider.submit(claim.charge());
+      return provider.submit(claim.operation());
     }
-    Result found = provider.lookUp(claim.charge());
+    Result found = provider.lookUp(claim.operation());
     // Not blind: the provider does not know the key, and would recognise it if the first request
     // turned up after all.
-    return found instanceof NotFound ? provider.submit(claim.charge()) : found;
+    return found instanceof NotFound ? provider.submit(claim.operation()) : found;
   }
 
   private boolean save(Claimed claim, Result result) {
@@ -117,7 +120,7 @@ public class OperationService {
       case Executed e ->
           finish(
               claim,
-              e.captured() ? OperationStatus.CAPTURED : OperationStatus.DECLINED,
+              e.successful() ? success(claim.operation()) : OperationStatus.DECLINED,
               e.reference(),
               e.code());
       case NotExecuted n when claim.status() == OperationStatus.IN_FLIGHT ->
@@ -128,6 +131,13 @@ public class OperationService {
       case NotExecuted n -> stillUnknown(claim, n.code());
       case Ambiguous a -> stillUnknown(claim, a.reason());
       case NotFound n -> throw new IllegalStateException("A submission cannot be not found");
+    };
+  }
+
+  private static OperationStatus success(Operation operation) {
+    return switch (operation.operationType()) {
+      case CHARGE -> OperationStatus.CAPTURED;
+      case REFUND -> OperationStatus.REFUNDED;
     };
   }
 
@@ -149,7 +159,7 @@ public class OperationService {
     Duration delay = backoff(attempt);
     LOG.warn(
         "Operation {} is {} after attempt {}, next try in {} ms: {}",
-        claim.charge().operationId(),
+        claim.operation().operationId(),
         status,
         claim.attempt(),
         delay.toMillis(),
@@ -161,12 +171,18 @@ public class OperationService {
     if (!operations.finish(claim, status, reference, code)) {
       return false;
     }
-    Charge charge = claim.charge();
+    Operation operation = claim.operation();
     events.completed(
         new Finished(
-            charge.operationId(), charge.paymentId(), status, reference, code, claim.version()),
+            operation.operationId(),
+            operation.paymentId(),
+            operation.operationType(),
+            status,
+            reference,
+            code,
+            claim.version()),
         claim.requestedByEvent());
-    LOG.info("Operation {} finished as {} ({})", charge.operationId(), status, code);
+    LOG.info("Operation {} finished as {} ({})", operation.operationId(), status, code);
     return true;
   }
 

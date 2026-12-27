@@ -37,7 +37,9 @@ class EventCodecTest {
         "processor.operation.unknown",
         "processor.operation.completed",
         "ledger.posting.requested",
-        "ledger.posting.completed"
+        "ledger.posting.completed",
+        "payment.status.changed",
+        "refund.status.changed"
       })
   void everyPublishedExampleFollowsItsContract(String type) {
     EventEnvelope event = codec.read(example(type));

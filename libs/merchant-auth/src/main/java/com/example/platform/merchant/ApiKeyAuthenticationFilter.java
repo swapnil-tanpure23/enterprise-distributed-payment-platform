@@ -1,7 +1,5 @@
-package com.example.payment.config;
+package com.example.platform.merchant;
 
-import com.example.payment.application.MerchantDirectory;
-import com.example.payment.application.MerchantProfile;
 import com.example.platform.web.ApiProblem;
 import com.example.platform.web.ProblemWriter;
 import jakarta.servlet.FilterChain;

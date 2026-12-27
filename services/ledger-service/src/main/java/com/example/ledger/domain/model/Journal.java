@@ -29,6 +29,7 @@ public record Journal(
 
   public enum Type {
     PAYMENT_CAPTURE,
+    REFUND,
     /** Entered by a person to correct earlier journals, which are never changed. */
     ADJUSTMENT
   }

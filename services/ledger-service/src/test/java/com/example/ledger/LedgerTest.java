@@ -10,7 +10,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.example.ledger.application.LedgerQueryService;
 import com.example.ledger.application.PostingService;
-import com.example.ledger.application.PostingService.Capture;
+import com.example.ledger.application.PostingService.Movement;
+import com.example.ledger.domain.model.Journal;
 import com.example.ledger.domain.port.Balances.Check;
 import com.example.platform.kernel.CurrencyCode;
 import com.example.platform.kernel.PublicId;
@@ -121,6 +122,20 @@ class LedgerTest {
     assertThat(processorOwes() - owedBefore).isEqualTo(10_349);
   }
 
+  @Test
+  void refundReversesPartOfTheCapture() throws Exception {
+    capture(UUID.randomUUID(), 20_000);
+
+    send(request().replace("PAYMENT_CAPTURE", "REFUND"));
+
+    assertThat(answers(1).getFirst().data().path("postingType").asText()).isEqualTo("REFUND");
+    assertThat(lines())
+        .endsWith(
+            "MERCHANT_PAYABLE:INR:" + merchant + " 12550 0", "PROCESSOR_CLEARING:INR 0 12550");
+    assertThat(owedToMerchant()).isEqualTo(7_450);
+    CONTRACT.assertMatches("Journals", journals());
+  }
+
   // --- Exit criterion: a duplicate command creates no duplicate journal ---
 
   @Test
@@ -164,7 +179,11 @@ class LedgerTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"ledger.posting.requested,ledger.posting.erased", "INR,XXX", "PAYMENT_CAPTURE,GIFT"})
+  @CsvSource({
+    "ledger.posting.requested,ledger.posting.erased",
+    "INR,XXX",
+    "PAYMENT_CAPTURE,ADJUSTMENT"
+  })
   void commandItCannotCarryOutIsSetAside(String original, String replacement) throws Exception {
     send(request().replace(original, replacement));
 
@@ -395,10 +414,14 @@ class LedgerTest {
   }
 
   private void postings(UUID merchantId, UUID operationId, long amount) {
-    postings.postCapture(
+    move(Journal.Type.PAYMENT_CAPTURE, merchantId, operationId, amount);
+  }
+
+  private void move(Journal.Type type, UUID merchantId, UUID operationId, long amount) {
+    postings.postMovement(
         UUID.randomUUID(),
         "payment-service",
-        new Capture(operationId, payment, merchantId, amount, CurrencyCode.INR));
+        new Movement(type, operationId, payment, merchantId, amount, CurrencyCode.INR));
   }
 
   private static void runTogether(List<Callable<Void>> work) throws Exception {

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "refund.status.changed",
+  "description": "A refund succeeded, was declined, or needs a person. Topic refund.events.v1, keyed by refund ID.",
+  "$ref": "event-envelope.v1.schema.json",
+  "properties": {
+    "eventType": {
+      "const": "refund.status.changed"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "aggregateType": {
+      "const": "Refund"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "refundId",
+        "paymentId",
+        "merchantId",
+        "merchantReference",
+        "status",
+        "amountMinor",
+        "currency"
+      ],
+      "properties": {
+        "refundId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "paymentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merchantReference": {
+          "description": "The merchant's own order reference.",
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "enum": [
+            "SUCCEEDED",
+            "DECLINED",
+            "FAILED_REQUIRES_REVIEW"
+          ]
+        },
+        "failureCode": {
+          "description": "Set when declined.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z][A-Z0-9_]{0,79}$"
+        },
+        "amountMinor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    }
+  }
+}

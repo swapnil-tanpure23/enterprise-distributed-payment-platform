@@ -1,6 +1,6 @@
 package com.example.processor.domain.port;
 
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 
 /**
  * An external payment provider, in our terms. Implementations translate every technical failure
@@ -10,23 +10,23 @@ public interface PaymentProvider {
 
   sealed interface Result {}
 
-  /** The provider executed the charge and gave its verdict. */
-  record Executed(boolean captured, String reference, String code) implements Result {}
+  /** The provider executed the operation and gave its verdict. */
+  record Executed(boolean successful, String reference, String code) implements Result {}
 
-  /** The charge certainly did not happen. */
+  /** The operation certainly did not happen. */
   record NotExecuted(String code) implements Result {}
 
-  /** The charge may or may not have happened. */
+  /** The operation may or may not have happened. */
   record Ambiguous(String reason) implements Result {}
 
-  /** The provider does not know the charge. A request still on its way may yet change that. */
+  /** The provider does not know the operation. A request still on its way may yet change that. */
   record NotFound() implements Result {}
 
   String name();
 
   /** Never returns {@link NotFound}. */
-  Result submit(Charge charge);
+  Result submit(Operation operation);
 
   /** Returns {@link Executed}, {@link NotFound}, or {@link Ambiguous} when it cannot tell. */
-  Result lookUp(Charge charge);
+  Result lookUp(Operation operation);
 }

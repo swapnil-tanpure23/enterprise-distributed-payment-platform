@@ -106,7 +106,7 @@ public class PaymentSagaService {
     Instant now = now();
     switch (decision) {
       case APPROVE -> charge(payment, eventId, now);
-      case DECLINE -> declineByRisk(payment, now);
+      case DECLINE -> declineByRisk(payment, eventId, now);
       case REVIEW -> {
         payment.holdForReview(now);
         payments.update(payment);
@@ -126,7 +126,7 @@ public class PaymentSagaService {
     } else if (approved) {
       charge(payment, eventId, now());
     } else {
-      declineByRisk(payment, now());
+      declineByRisk(payment, eventId, now());
     }
   }
 
@@ -164,17 +164,20 @@ public class PaymentSagaService {
         UUID operationId = result.operationId();
         sagas.update(waiting(payment.id(), Step.LEDGER_POSTING, operationId, 1, now), now);
         events.requestLedgerPosting(payment, operationId, eventId);
+        events.statusChanged(payment, eventId);
       }
       case DECLINED, FAILED -> {
         payment.declineByProvider(result.providerReference(), result.providerResponseCode(), now);
         payments.update(payment);
         releaseDailyUsage(payment);
         finish(payment, Step.DONE, now);
+        events.statusChanged(payment, eventId);
       }
       case UNRESOLVED -> {
         payment.requireManualReview(now);
         payments.update(payment);
         finish(payment, Step.MANUAL_RESOLUTION, now);
+        events.statusChanged(payment, eventId);
       }
     }
   }
@@ -229,11 +232,12 @@ public class PaymentSagaService {
     events.requestCharge(payment, operationId, cause);
   }
 
-  private void declineByRisk(Payment payment, Instant now) {
+  private void declineByRisk(Payment payment, UUID cause, Instant now) {
     payment.declineByRisk(now);
     payments.update(payment);
     releaseDailyUsage(payment);
     finish(payment, Step.DONE, now);
+    events.statusChanged(payment, cause);
   }
 
   /** Declined money never moved, so it does not count towards the merchant's day. */

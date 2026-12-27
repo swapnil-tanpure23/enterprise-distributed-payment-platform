@@ -146,7 +146,7 @@ components:
       properties:
         journalId: { type: string, format: uuid }
         operationId: { type: string, format: uuid }
-        type: { type: string, enum: [PAYMENT_CAPTURE, ADJUSTMENT] }
+        type: { type: string, enum: [PAYMENT_CAPTURE, REFUND, ADJUSTMENT] }
         paymentId: { $ref: '#/components/schemas/PaymentId' }
         description: { type: string }
         lines:

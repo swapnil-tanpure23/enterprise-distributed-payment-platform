@@ -47,8 +47,8 @@ compare it with `payment_state_transitions`. Do not edit the payment row by hand
 - **After a crash:** wait 45 seconds. Kafka reassigns partitions only once it gives up on the dead
   consumer.
 - **Check:** readiness of the consumer at `/actuator/health/readiness`: Payment Service on `:9082`, Risk
-  Service on `:9083`, Processor Adapter on `:9084`, Ledger Service on `:9085`. While its database is down it retries the same
-  message on purpose and catches up by itself.
+  Service on `:9083`, Processor Adapter on `:9084`, Ledger Service on `:9085`, Notification Service on
+  `:9086`. While its database is down it retries the same message on purpose and catches up by itself.
 
 ## Payments are stuck: `saga_stuck` is above 0
 
@@ -79,6 +79,58 @@ number jumped, look at the reason codes first: a new rule set may be too strict.
 - **Check:** ask the provider about `provider_idempotency_key` from `provider_operations`.
 - **Recover:** there is no tool yet. Record the provider's answer and keep the payment as it is until
   Phase 6 adds a safe correction. Do not edit the payment, and do not send the charge again.
+
+## Refunds are stuck: `refund_stuck` is above 0
+
+- **Impact:** these refunds have asked for the same answer more than 3 times. Their amounts stay set
+  aside, so nothing can be refunded twice.
+- **Find them** in the payment database:
+
+  ```sql
+  SELECT id, payment_id, status, requests_sent, next_request_at
+  FROM refunds WHERE next_request_at IS NOT NULL AND requests_sent > 3;
+  ```
+
+- **`SUCCEEDED`:** the money is returned and only the journal is missing. Check Ledger Service and its
+  dead letters.
+- **Any other status:** look up `id` as `internal_operation_id` in `provider_operations`.
+- **Recover:** fix the cause. The request is repeated within 10 minutes.
+
+## A refund's outcome could not be found out: `refund_awaiting_resolution` is above 0
+
+- **Impact:** the customer may or may not have the money. The amount stays set aside.
+- **Check:** ask the provider about the refund ID, which is its idempotency key.
+- **Recover:** there is no tool yet. Record the provider's answer and leave the refund as it is until
+  Phase 6 adds a safe correction. Do not ask the merchant to refund again.
+
+## Webhooks are late: `webhook_overdue_seconds` keeps rising
+
+- **Impact:** merchants hear about outcomes late. Payments and refunds are unaffected.
+- **Check:** Notification Service readiness on `:9086`, then its log for `Cannot look for due webhooks`.
+- **One endpoint only:** it is slow, and its own queue grows. Others are unaffected. The merchant has to
+  answer faster.
+- **Recover:** once the service runs, it catches up by itself.
+
+## Webhooks failed for good: `webhook_failed` rises
+
+- **Impact:** a merchant missed events after 16 attempts over most of a day.
+- **Check:** `GET /api/v1/webhook-deliveries/{id}` shows every attempt to the merchant. In the database:
+
+  ```sql
+  SELECT endpoint_id, last_error_code, last_http_status, count(*)
+  FROM webhook_deliveries WHERE status = 'FAILED' GROUP BY 1, 2, 3;
+  ```
+
+- **`HOST_NOT_ALLOWED`:** the host does not exist or leads to a private address. **`TLS_FAILED`:** its certificate is not
+  valid. The merchant has to fix both.
+- **Recover:** the merchant replays the deliveries with its own API key once its server works.
+
+## Notification Service cannot decrypt signing secrets
+
+- **Cause:** `WEBHOOK_SECRETS_KEY` was changed or lost. No webhook can be signed.
+- **Recover:** restore the old key. If it is lost, every merchant must call
+  `POST /api/v1/webhook-endpoints/{id}/rotate-secret` twice and use the second secret. After one call
+  the unreadable secret would still be needed for 24 hours. Waiting webhooks are then sent.
 
 ## The provider is failing: `provider_calls_total` with `result="NotExecuted"` or `"Ambiguous"` rises
 

@@ -1,8 +1,5 @@
-package com.example.payment.adapter.outbound.http;
+package com.example.platform.merchant;
 
-import com.example.payment.application.MerchantDirectory;
-import com.example.payment.application.MerchantProfile;
-import com.example.payment.config.MerchantDirectoryProperties;
 import com.example.platform.kernel.CorrelationId;
 import com.example.platform.kernel.CurrencyCode;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -17,7 +14,6 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -28,7 +24,6 @@ import org.springframework.web.client.RestClientException;
  * every request. Invalid keys and failures are never cached. When Merchant Service cannot answer,
  * the request is refused rather than let through on old data.
  */
-@Component
 class HttpMerchantDirectory implements MerchantDirectory {
 
   record VerifyResponse(boolean valid, VerifiedMerchant merchant) {}
@@ -92,6 +87,7 @@ class HttpMerchantDirectory implements MerchantDirectory {
     VerifiedMerchant m = response.merchant();
     return new MerchantProfile(
         m.id(),
+        apiKey.substring(0, apiKey.indexOf('.')),
         "ACTIVE".equals(m.status()), // Any status added later counts as inactive.
         m.currency(),
         m.perTransactionLimitMinor(),

@@ -8,8 +8,8 @@ flowchart LR
     operator([Platform operators]) -->|merchants, limits, keys| platform
     analyst([Risk analysts]) -->|reviews, risk levels| platform
     finance([Finance analysts]) -->|balances, corrections| platform
-    platform -->|charges| provider[Provider simulator]
-    platform -.->|Phase 5| webhook[Merchant webhook endpoint]
+    platform -->|charges, refunds| provider[Provider simulator]
+    platform -->|signed webhooks| webhook[Merchant webhook endpoint]
 ```
 
 ## Containers
@@ -33,7 +33,11 @@ flowchart TB
     kafka <-->|postings| ledger[Ledger Service]
     ledger --> ldb[(Ledger DB)]
     finance([Finance analyst]) --> ledger
-    kafka -.-> notification[Notification Service]
+    kafka -->|status changes| notification[Notification Service]
+    client -->|endpoints, replays| notification
+    notification -->|verify API key| merchant
+    notification --> ndb[(Notification DB)]
+    notification -->|HTTPS| webhook([Merchant webhook endpoint])
     s3[(S3)] -.-> reconciliation[Reconciliation Service]
 ```
 
@@ -89,24 +93,61 @@ sequenceDiagram
 - A payment is `CAPTURED` as soon as the provider says so, because the money has moved. The saga ends
   only once the ledger has recorded it.
 - The merchant sees `RISK_DECLINED`, but not which rule caused it.
-- No service consumes `payment.created` yet. Phase 5 webhooks will.
+- No service consumes `payment.created`. Webhooks report outcomes only.
 
 ## Charging at most once
 
-`provider_operations` holds one row per charge. No transaction is open during a provider call.
+`provider_operations` holds one row per charge or refund, and both follow the same rules. No transaction is open during a provider call.
 
 | Row status | Meaning | Next |
 |---|---|---|
 | `REQUESTED` | Certainly not executed | Save `IN_FLIGHT`, then submit |
 | `IN_FLIGHT` | Being submitted. If the worker dies, the charge may exist. | Once the lease ends: `UNKNOWN` |
 | `UNKNOWN` | May have been executed | Look it up. Submit again, with the same key, only if the provider does not know it. |
-| `CAPTURED`, `DECLINED` | The provider's verdict | None |
+| `CAPTURED`, `REFUNDED`, `DECLINED` | The provider's verdict | None |
 | `FAILED` | Certainly not executed, and tries ran out | None |
 | `UNRESOLVED` | Lookups ran out | A person decides |
 
 Only a refused connection or the provider's documented "not executed" answer counts as certain.
 Timeouts, broken connections and any other answer are ambiguous. Each claim raises the row's
 version, so a worker that lost its lease cannot record a result.
+
+## Refunds
+
+A refund runs inside Payment Service, over the same topics, adapter and ledger as a charge.
+
+1. One transaction locks the payment, checks the refundable amount, sets the amount aside, stores the
+   refund and requests it from the adapter. The response is `202 Accepted`.
+2. The adapter refunds the original charge, with the refund ID as the provider's idempotency key.
+3. The answer settles the refund. If it succeeded, the ledger is asked for the reverse journal.
+
+Simultaneous refunds of one payment take turns at step 1, so each sees what the others have taken.
+Unanswered requests are repeated, as in the payment saga.
+
+## Webhooks
+
+```mermaid
+sequenceDiagram
+    participant P as Payment Service
+    participant N as Notification Service
+    participant M as Merchant endpoint
+    P->>N: payment.status.changed, refund.status.changed
+    N->>N: Queue one delivery per active endpoint
+    loop Until accepted, at most 16 times
+        N->>M: Signed POST
+        M->>N: 2xx, or anything else
+    end
+```
+
+- Merchants hear when a payment or refund reaches an outcome, for example `payment.captured` or
+  `refund.succeeded`.
+- Any answer but 2xx, or none within 10 seconds, counts as a failure. The waits grow from 5 seconds to
+  6 hours and vary randomly, so that endpoints that failed together are not all retried together.
+- At most 64 requests run at once, and 2 per endpoint. A slow endpoint cannot hold up the others.
+- Every attempt is stored with its time, duration and result, but not with the merchant's answer.
+- A merchant can replay its own finished deliveries. The audit log names the API key that asked.
+- Before connecting, the host is resolved once. If any of its addresses is not public, nothing is sent.
+  The connection then uses those checked addresses. Redirects are not followed.
 
 ## The ledger
 
@@ -116,6 +157,8 @@ Every captured payment becomes one journal. For INR 125.50:
 |---|---|---|
 | `PROCESSOR_CLEARING:INR`, owed to us by the processor | 12550 | |
 | `MERCHANT_PAYABLE:INR:<merchant>`, owed by us to the merchant | | 12550 |
+
+A refund posts the same two lines the other way round.
 
 - Payment Service says what happened. The ledger alone decides which accounts that touches.
 - One transaction stores the journal, updates the balances and records the event. The provider
@@ -163,12 +206,15 @@ offset, the event ID, an error category, and the first and last failure times.
 | The process dies mid-request | PostgreSQL rolls the transaction back. The client retries. |
 | Kafka is down | Payments are still accepted. Events wait in the outbox and are retried up to a minute apart. |
 | Ledger Service is down | Payments are captured as usual. Their journals follow after the restart. |
+| Notification Service is down | Payments and refunds are unaffected. Webhooks follow after the restart. |
+| A merchant's endpoint is down | Its deliveries are retried for most of a day, then wait as `FAILED` for a replay. |
+| Notification Service dies while sending | After 60 seconds the delivery is sent again, with the same ID. |
 | Risk Service or Processor Adapter is down | Payments wait. The requests are in Kafka and are handled after the restart. |
 | Payment Service is killed during a saga | After the restart it handles waiting answers and asks again for missing ones. |
 | The provider refuses or cannot be reached | 6 tries, then the payment is declined with `PROVIDER_UNAVAILABLE`. |
 | The provider executed the charge but the answer is lost | `PROCESSING_UNKNOWN`, then the result of the lookup. |
 | Processor Adapter dies during a provider call | Within 30 seconds of restarting it looks the charge up. |
-| The outcome cannot be found out | After 10 lookups: `FAILED_REQUIRES_REVIEW`. The amount keeps counting towards the daily limit. |
+| The outcome cannot be found out | After 10 lookups: `FAILED_REQUIRES_REVIEW`. A payment keeps counting towards the daily limit. A refund's amount stays set aside. |
 | The relay dies after Kafka acknowledged | Its lease expires within 60 seconds and the event is published again. Consumers discard the repeat. |
 | A consumer dies after its database commit | The message is delivered again and the inbox discards it. |
 | A consumer is killed | Kafka notices after 45 seconds and gives its partitions to another. |
@@ -184,8 +230,14 @@ offset, the event ID, an error category, and the first and last failure times.
   measure that.
 - The ledger check reads every journal, so its cost grows with the ledger.
 - One finance analyst can post an adjustment alone. There is no second approval.
-- `FAILED_REQUIRES_REVIEW` has no way out yet. Phase 6 reconciliation will provide one.
+- `FAILED_REQUIRES_REVIEW` has no way out yet, for payments and refunds. Phase 6 reconciliation will provide one.
 - A payment cancelled during review stays in the analyst's list. Deciding on it has no effect.
 - Idempotency records, published outbox rows and inbox entries are never deleted yet. Inbox entries
   must outlive the longest possible replay. See ADR 0013.
 - There is no tool yet for replaying dead letters.
+- Refunds do not give back any of the merchant's daily limit.
+- API keys have no scopes. Any valid key of a merchant can refund, manage endpoints and replay.
+- An endpoint that is down for good is never switched off by itself.
+- Several Notification Service replicas together can briefly exceed 2 requests per endpoint.
+- Looking for due webhooks visits every active endpoint. Phase 8 load tests will measure that.
+- `WEBHOOK_SECRETS_KEY` cannot be rotated yet. Changing it makes stored signing secrets unreadable.

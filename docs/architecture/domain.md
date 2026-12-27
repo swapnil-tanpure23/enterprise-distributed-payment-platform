@@ -17,7 +17,7 @@
 | Dead letter | Message set aside after its processing failed for good. |
 | Velocity | How many payments a merchant makes within a short time. |
 | Saga | The steps that take a payment through risk and the provider, stored so they survive a restart. |
-| Provider operation | One charge at the provider. Its ID is also the provider's idempotency key. |
+| Provider operation | One charge or refund at the provider. Its ID is also the provider's idempotency key. |
 | Rule set | A published, immutable version of all risk rules. |
 | Review | An analyst's final decision on a payment that the rules held back. |
 | Journal | A balanced set of debits and credits that records one movement of money. Never changed. |
@@ -25,6 +25,12 @@
 | Merchant payable | What we owe a merchant. |
 | Adjustment | A journal a person posts to correct earlier ones. |
 | Balance projection | Stored account balances, derived from the journals. |
+| Refund | A return of all or part of a captured payment. A record of its own. |
+| Refundable amount | Captured, minus refunded, minus what is set aside for pending refunds. |
+| Webhook endpoint | A merchant's URL that receives events, once it has proven that it wants them. |
+| Delivery | One event for one endpoint, with all attempts to send it. |
+| Replay | Sending a finished delivery again, with the same ID and content. |
+| Signing secret | Key shared with one endpoint, by which it recognises genuine webhooks. |
 | Unknown outcome | The provider was asked and no answer arrived. Neither success nor failure. |
 
 ## Payment states
@@ -52,9 +58,6 @@ stateDiagram-v2
     FAILED_REQUIRES_REVIEW --> CAPTURED
     FAILED_REQUIRES_REVIEW --> DECLINED
     AUTHORIZED --> CAPTURED
-    CAPTURED --> PARTIALLY_REFUNDED
-    CAPTURED --> REFUNDED
-    PARTIALLY_REFUNDED --> REFUNDED
     CREATED --> CANCELLED
     VALIDATING --> CANCELLED
     PENDING_RISK --> CANCELLED
@@ -63,17 +66,27 @@ stateDiagram-v2
 `PaymentTransitionPolicy` implements this diagram and `PaymentStateMachineTest` checks every pair of
 states. Nothing returns to `PENDING_PROCESSOR`, because that would submit a payment twice.
 
-## Refund states (Phase 5)
+A refunded payment stays `CAPTURED` and shows how much was refunded. See
+[ADR 0021](../adr/0021-refunds-are-separate-from-the-payment.md).
+
+## Refund states
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED
-    REQUESTED --> PENDING_PROCESSOR
+    [*] --> PENDING_PROCESSOR
     PENDING_PROCESSOR --> SUCCEEDED
     PENDING_PROCESSOR --> DECLINED
     PENDING_PROCESSOR --> PROCESSING_UNKNOWN
-    PROCESSING_UNKNOWN --> RESOLVED
+    PENDING_PROCESSOR --> FAILED_REQUIRES_REVIEW
+    PROCESSING_UNKNOWN --> SUCCEEDED
+    PROCESSING_UNKNOWN --> DECLINED
+    PROCESSING_UNKNOWN --> FAILED_REQUIRES_REVIEW
+    FAILED_REQUIRES_REVIEW --> SUCCEEDED
+    FAILED_REQUIRES_REVIEW --> DECLINED
 ```
+
+The amount is set aside when the refund is requested. `SUCCEEDED` uses it up and `DECLINED` frees it.
+In every other state it stays set aside, because the money may already be gone.
 
 ## Invariants and what enforces them
 
@@ -100,6 +113,11 @@ stateDiagram-v2
 | A posted journal never changes | Triggers refuse updates and deletes. The stated line count refuses later additions. |
 | An operation is posted once | Unique `source_operation_id`, claimed in the posting's transaction |
 | Balances match the journals | Updated in the same transaction, checked every 5 minutes, rebuildable |
+| Refunds never exceed the captured amount, even simultaneous ones | The payment row lock, held by every refund step, and a check constraint on the payment |
+| A refund happens once | Its ID is the provider's idempotency key and the ledger's operation ID |
+| Only a captured payment is refunded, in its own currency | `Payment.reserveRefund`. A refund request has no currency of its own. |
+| A webhook outage cannot delay a payment | Payment Service only publishes events. Notification Service queues and sends them on its own. |
+| An event reaches each active endpoint at least once, unless its attempts run out | One row per event and endpoint, stored with the inbox entry |
+| Only one worker decides a delivery | A lease, and a version check when saving the result |
+| A merchant reaches only its own endpoints and deliveries | `merchant_id` in every query |
 | Privileged changes are always audited | Audit row in the same transaction, protected by a trigger |
-
-The refund invariants arrive with Phase 5.

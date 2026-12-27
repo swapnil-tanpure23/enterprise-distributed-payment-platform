@@ -1,4 +1,4 @@
-package com.example.payment.application;
+package com.example.platform.merchant;
 
 import java.util.Optional;
 

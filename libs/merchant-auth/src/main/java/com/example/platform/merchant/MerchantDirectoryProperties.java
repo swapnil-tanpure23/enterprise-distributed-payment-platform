@@ -1,4 +1,4 @@
-package com.example.payment.config;
+package com.example.platform.merchant;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;

@@ -32,6 +32,13 @@
         "journalId": {
           "type": "string",
           "format": "uuid"
+        },
+        "postingType": {
+          "description": "Absent means PAYMENT_CAPTURE.",
+          "enum": [
+            "PAYMENT_CAPTURE",
+            "REFUND"
+          ]
         }
       }
     }

@@ -20,7 +20,7 @@ if (Test-Path $pidFile) {
     throw 'Already started. Run platform\scripts\stop-local.ps1 first.'
 }
 $busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 8085, 9081, 9082, 9083, 9084, 9085 } |
+    Where-Object { $_.LocalPort -in $databasePort, $kafkaPort, ($kafkaPort + 1), $providerPort, 8081, 8082, 8083, 8085, 8086, 9081, 9082, 9083, 9084, 9085, 9086 } |
     Select-Object -ExpandProperty LocalPort -Unique
 if ($busy) { throw "These ports are in use: $($busy -join ', ')" }
 New-Item -ItemType Directory -Force $logs | Out-Null
@@ -49,13 +49,19 @@ if (Test-Path $secretsFile) { $secrets = Get-Content $secretsFile -Raw | Convert
 $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
 foreach ($name in 'MERCHANT_DB_PASSWORD', 'PAYMENT_DB_PASSWORD', 'RISK_DB_PASSWORD',
     'PROCESSOR_DB_PASSWORD', 'LEDGER_DB_PASSWORD', 'PLATFORM_ADMIN_PASSWORD', 'OPS_ANALYST_PASSWORD',
-    'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD', 'FINANCE_ANALYST_PASSWORD') {
+    'PAYMENT_SERVICE_PASSWORD', 'RISK_ANALYST_PASSWORD', 'FINANCE_ANALYST_PASSWORD',
+    'NOTIFICATION_DB_PASSWORD', 'NOTIFICATION_SERVICE_PASSWORD') {
     if (-not $secrets.$name) {
         $bytes = New-Object byte[] 24
         $generator.GetBytes($bytes)
         $value = -join ($bytes | ForEach-Object { $_.ToString('x2') })
         $secrets | Add-Member -NotePropertyName $name -NotePropertyValue $value
     }
+}
+if (-not $secrets.WEBHOOK_SECRETS_KEY) {
+    $bytes = New-Object byte[] 32
+    $generator.GetBytes($bytes)
+    $secrets | Add-Member -NotePropertyName 'WEBHOOK_SECRETS_KEY' -NotePropertyValue ([Convert]::ToBase64String($bytes))
 }
 $secrets | ConvertTo-Json | Out-File $secretsFile -Encoding ascii
 
@@ -104,14 +110,15 @@ function Test-Announced([string]$name) {
 }
 
 $database = Start-Jar 'local-db' 'platform\local-db\target\local-db.jar' 64 @{
-    LOCAL_DB_DATA_DIR     = Join-Path $local 'postgres'
-    LOCAL_DB_PORT         = "$databasePort"
-    LOCAL_DB_STOP_FILE    = Join-Path $local 'stop-db'
-    MERCHANT_DB_PASSWORD  = $secrets.MERCHANT_DB_PASSWORD
-    PAYMENT_DB_PASSWORD   = $secrets.PAYMENT_DB_PASSWORD
-    RISK_DB_PASSWORD      = $secrets.RISK_DB_PASSWORD
-    PROCESSOR_DB_PASSWORD = $secrets.PROCESSOR_DB_PASSWORD
-    LEDGER_DB_PASSWORD    = $secrets.LEDGER_DB_PASSWORD
+    LOCAL_DB_DATA_DIR        = Join-Path $local 'postgres'
+    LOCAL_DB_PORT            = "$databasePort"
+    LOCAL_DB_STOP_FILE       = Join-Path $local 'stop-db'
+    MERCHANT_DB_PASSWORD     = $secrets.MERCHANT_DB_PASSWORD
+    PAYMENT_DB_PASSWORD      = $secrets.PAYMENT_DB_PASSWORD
+    RISK_DB_PASSWORD         = $secrets.RISK_DB_PASSWORD
+    PROCESSOR_DB_PASSWORD    = $secrets.PROCESSOR_DB_PASSWORD
+    LEDGER_DB_PASSWORD       = $secrets.LEDGER_DB_PASSWORD
+    NOTIFICATION_DB_PASSWORD = $secrets.NOTIFICATION_DB_PASSWORD
 }
 $kafka = Start-Jar 'local-kafka' 'platform\local-kafka\target\local-kafka.jar' 192 @{
     LOCAL_KAFKA_DATA_DIR    = Join-Path $local 'kafka'
@@ -130,12 +137,13 @@ Wait-Until 'provider-simulator' $provider { Test-Announced 'provider-simulator' 
 # stop-local.ps1 stops services hard, so the next start has to wait this long for the old ones.
 $sessionTimeout = '10000'
 $merchant = Start-Jar 'merchant-service' 'services\merchant-service\target\merchant-service.jar' 192 @{
-    MERCHANT_DB_URL          = "jdbc:postgresql://localhost:$databasePort/merchant"
-    MERCHANT_DB_USERNAME     = 'merchant'
-    MERCHANT_DB_PASSWORD     = $secrets.MERCHANT_DB_PASSWORD
-    PLATFORM_ADMIN_PASSWORD  = $secrets.PLATFORM_ADMIN_PASSWORD
-    OPS_ANALYST_PASSWORD     = $secrets.OPS_ANALYST_PASSWORD
-    PAYMENT_SERVICE_PASSWORD = $secrets.PAYMENT_SERVICE_PASSWORD
+    MERCHANT_DB_URL               = "jdbc:postgresql://localhost:$databasePort/merchant"
+    MERCHANT_DB_USERNAME          = 'merchant'
+    MERCHANT_DB_PASSWORD          = $secrets.MERCHANT_DB_PASSWORD
+    PLATFORM_ADMIN_PASSWORD       = $secrets.PLATFORM_ADMIN_PASSWORD
+    OPS_ANALYST_PASSWORD          = $secrets.OPS_ANALYST_PASSWORD
+    PAYMENT_SERVICE_PASSWORD      = $secrets.PAYMENT_SERVICE_PASSWORD
+    NOTIFICATION_SERVICE_PASSWORD = $secrets.NOTIFICATION_SERVICE_PASSWORD
 }
 $payment = Start-Jar 'payment-service' 'services\payment-service\target\payment-service.jar' 192 @{
     PAYMENT_DB_URL           = "jdbc:postgresql://localhost:$databasePort/payment"
@@ -173,9 +181,23 @@ $ledger = Start-Jar 'ledger-service' 'services\ledger-service\target\ledger-serv
     KAFKA_SESSION_TIMEOUT_MS = $sessionTimeout
     FINANCE_ANALYST_PASSWORD = $secrets.FINANCE_ANALYST_PASSWORD
 }
+$notification = Start-Jar 'notification-service' 'services\notification-service\target\notification-service.jar' 160 @{
+    NOTIFICATION_DB_URL            = "jdbc:postgresql://localhost:$databasePort/notification"
+    NOTIFICATION_DB_USERNAME       = 'notification'
+    NOTIFICATION_DB_PASSWORD       = $secrets.NOTIFICATION_DB_PASSWORD
+    MERCHANT_SERVICE_URL           = 'http://localhost:8081'
+    NOTIFICATION_SERVICE_PASSWORD  = $secrets.NOTIFICATION_SERVICE_PASSWORD
+    KAFKA_BOOTSTRAP_SERVERS        = "127.0.0.1:$kafkaPort"
+    KAFKA_SESSION_TIMEOUT_MS       = $sessionTimeout
+    WEBHOOK_SECRETS_KEY            = $secrets.WEBHOOK_SECRETS_KEY
+    # Lets webhooks reach a receiver on this machine. Never do this outside local development.
+    WEBHOOK_ALLOW_INSECURE_TARGETS = 'true'
+    WEBHOOK_INITIAL_BACKOFF        = '1s'
+}
 Wait-Until 'merchant-service' $merchant { Test-Ready 9081 }
 Wait-Until 'payment-service' $payment { Test-Ready 9082 }
 Wait-Until 'risk-service' $risk { Test-Ready 9083 }
 Wait-Until 'processor-adapter' $processor { Test-Ready 9084 }
 Wait-Until 'ledger-service' $ledger { Test-Ready 9085 }
-Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083   Ledger API: http://localhost:8085'
+Wait-Until 'notification-service' $notification { Test-Ready 9086 }
+Write-Host 'Merchant API: http://localhost:8081   Payment API: http://localhost:8082   Risk API: http://localhost:8083   Ledger API: http://localhost:8085   Webhook API: http://localhost:8086'

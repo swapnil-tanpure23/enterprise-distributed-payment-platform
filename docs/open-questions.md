@@ -23,7 +23,12 @@ Each has a default, so work can continue without an answer.
 | What are the risk thresholds? | Samples: INR review from 50,000 and decline from 500,000. Per merchant in 5 minutes, review from 100 payments and decline from 500. Review from the 5th identical attempt in 10 minutes. | Before real use |
 | Are platform fees charged, and how much? | None | Now |
 | Must a second person approve a ledger adjustment? | No, one finance analyst is enough | Before real use |
-| Does a refund change the payment's status? Section 3.1 says yes and 3.2 says no. | Keep `CAPTURED` and show refund totals separately | Phase 5 |
+| Does a refund change the payment's status? Section 3.1 says yes and 3.2 says no. | It stays `CAPTURED` and shows refund totals, see ADR 0021 | Now |
+| May a suspended merchant still refund? | Yes, so that customers get their money back | Now |
+| Is there a time limit for refunds? | No | Now |
+| Does a refund free up the merchant's daily limit? | No | Now |
+| May every API key refund and replay webhooks, or are scopes needed? | Every key of the merchant may | Before real use |
+| Should an endpoint that keeps failing be switched off? | No | Before real use |
 | What is the layout of the settlement file? | A CSV we define | Phase 6 |
 
 ## Work no blueprint phase includes
@@ -32,7 +37,7 @@ Each has a default, so work can continue without an answer.
 |---|---|
 | Identity provider for operators and merchant users | Keycloak, as its own step |
 | API gateway and rate limiting | With Phase 7 |
-| Operations search, webhook and dead-letter replay APIs | With the phase that creates each need |
+| Operations search and dead-letter replay APIs | With the phase that creates each need |
 | Web user interface | None, API only |
 
 ## Needed for Phase 7

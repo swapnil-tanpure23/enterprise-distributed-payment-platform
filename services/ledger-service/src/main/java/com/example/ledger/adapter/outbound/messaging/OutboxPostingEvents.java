@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Component
 class OutboxPostingEvents implements PostingEvents {
 
-  record Completed(UUID operationId, UUID paymentId, UUID journalId) {}
+  record Completed(UUID operationId, UUID paymentId, UUID journalId, String postingType) {}
 
   private final Outbox outbox;
   private final Clock clock;
@@ -32,6 +32,7 @@ class OutboxPostingEvents implements PostingEvents {
             1,
             cause,
             clock.instant(),
-            new Completed(journal.operationId(), journal.paymentId(), journal.id())));
+            new Completed(
+                journal.operationId(), journal.paymentId(), journal.id(), journal.type().name())));
   }
 }

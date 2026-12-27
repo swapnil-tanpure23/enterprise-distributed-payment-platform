@@ -9,6 +9,7 @@ $merchants = 'http://localhost:8081/api/v1/merchants'
 $payments = 'http://localhost:8082/api/v1/payments'
 $risk = 'http://localhost:8083/api/v1/risk'
 $ledger = 'http://localhost:8085/api/v1/ledger'
+$webhooks = 'http://localhost:8086/api/v1'
 $run = [guid]::NewGuid().ToString('N').Substring(0, 8)
 function New-Basic([string]$user, [string]$password) {
     $bytes = [Text.Encoding]::ASCII.GetBytes("${user}:$password")
@@ -154,6 +155,108 @@ $unbalanced = Invoke-Api PUT "$ledger/adjustments/$([guid]::NewGuid())" $finance
 }
 Assert-That 'unbalanced journal is refused' $unbalanced.json.code 'JOURNAL_UNBALANCED'
 Assert-That 'ledger check passes' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
+
+# --- Refunds and webhooks. Merchant C's server fails on the first webhook. ---
+$c = New-Merchant 'merchant-c'
+$keyC = New-ApiKey $c
+$asC = @{ Authorization = "ApiKey $keyC" }
+$receiverPort = 18090
+$record = Join-Path ([IO.Path]::GetTempPath()) "webhooks-$run.jsonl"
+
+function New-Refund([string]$paymentId, [string]$key, [long]$amount) {
+    return Invoke-Api POST "$payments/$paymentId/refunds" @{ Authorization = "ApiKey $keyC"; 'Idempotency-Key' = $key } @{
+        amount = $amount; reason = 'CUSTOMER_REQUEST'
+    }
+}
+
+function Wait-Refund($refund, [string]$status) {
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Milliseconds 250
+        $current = (Invoke-Api GET "http://localhost:8082$($refund.json.statusUrl)" $asC).json
+    } until ($current.status -eq $status -or (Get-Date) -gt $deadline)
+    return "$($current.status) $($current.failureCode)".Trim()
+}
+
+function Read-Webhooks {
+    if (-not (Test-Path $record)) { return @() }
+    return @(Get-Content $record -Encoding utf8 | ForEach-Object { $_ | ConvertFrom-Json })
+}
+
+function Wait-Webhooks([int]$count) {
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Read-Webhooks).Count -lt $count -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    return Read-Webhooks
+}
+
+$receiver = Start-Job -FilePath (Join-Path $PSScriptRoot 'webhook-receiver.ps1') -ArgumentList $receiverPort, $record
+try {
+    $endpoint = (Invoke-Api POST "$webhooks/webhook-endpoints" $asC @{ url = "http://localhost:$receiverPort/hooks" }).json
+    Assert-That 'new webhook endpoint waits for verification' $endpoint.status 'PENDING_VERIFICATION'
+    # The job needs a moment to listen, and verifications are limited to one in 10 seconds.
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Get-NetTCPConnection -State Listen -LocalPort $receiverPort -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    Assert-That 'endpoint is verified by its answer' (Invoke-Api POST "$webhooks/webhook-endpoints/$($endpoint.endpointId)/verify" $asC).json.status 'ACTIVE'
+
+    $sale = (New-Payment $keyC 'sale' 10000).json.paymentId
+    $null = Wait-Payment $keyC $sale 'CAPTURED'
+    $part = New-Refund $sale 'refund-1' 2500
+    Assert-That 'refund is accepted' $part.status 202
+    Assert-That 'identical refund request returns the same refund' (New-Refund $sale 'refund-1' 2500).json.refundId $part.json.refundId
+    Assert-That 'refunding more than is left is refused' (New-Refund $sale 'refund-2' 7501).json.code 'AMOUNT_EXCEEDS_REFUNDABLE'
+    Assert-That 'partial refund succeeds' (Wait-Refund $part 'SUCCEEDED') 'SUCCEEDED'
+    $refunded = Read-Payment $keyC $sale
+    Assert-That 'payment stays captured and shows the refund' "$($refunded.status) $($refunded.refundedAmount)" 'CAPTURED 2500'
+
+    $received = Wait-Webhooks 3
+    Assert-That 'the refused webhook was repeated with the same ID' $received[0].id ($received | Where-Object { $_.status -eq 200 -and $_.body -match 'payment.captured' }).id
+    Assert-That 'refund webhook arrived' @($received | Where-Object { $_.body -match '"refund.succeeded"' }).Count 1
+    $hmac = New-Object Security.Cryptography.HMACSHA256 (, [Convert]::FromBase64String($endpoint.secret.Substring(6)))
+    $genuine = @($received | Where-Object {
+            $signed = [Text.Encoding]::UTF8.GetBytes("$($_.id).$($_.timestamp).$($_.body)")
+            $_.signature -ceq "v1,$([Convert]::ToBase64String($hmac.ComputeHash($signed)))"
+        })
+    Assert-That 'every webhook is correctly signed' $genuine.Count $received.Count
+
+    $delivery = (Invoke-Api GET "$webhooks/webhook-deliveries" $asC).json.items | Where-Object { $_.eventType -eq 'refund.succeeded' }
+    $replay = "$webhooks/webhook-deliveries/$($delivery.deliveryId)/replay"
+    Assert-That 'another merchant cannot replay it' (Invoke-Api POST $replay @{ Authorization = "ApiKey $keyB" }).status 404
+    Assert-That 'its owner can' (Invoke-Api POST $replay $asC).status 202
+    Assert-That 'replayed webhook has the same ID' (Wait-Webhooks 4)[3].id $delivery.eventId
+} finally {
+    Stop-Job $receiver
+    Remove-Job $receiver -Force
+    Remove-Item $record -ErrorAction SilentlyContinue
+}
+
+$rest = New-Refund $sale 'refund-3' 7500
+$others = @{}
+$refundOutcomes = @(
+    @('tok_test_refund_declined', 'DECLINED REFUND_REFUSED'),
+    @('tok_test_refund_transient_error', 'SUCCEEDED'),
+    @('tok_test_refund_provider_unavailable', 'DECLINED PROVIDER_UNAVAILABLE'),
+    @('tok_test_refund_response_lost', 'SUCCEEDED'),
+    @('tok_test_refund_request_lost', 'SUCCEEDED'),
+    @('tok_test_refund_unresolvable', 'FAILED_REQUIRES_REVIEW')
+)
+foreach ($outcome in $refundOutcomes) { $others[$outcome[0]] = (New-Payment $keyC $outcome[0] 1000 $outcome[0]).json.paymentId }
+$pending = @{}
+foreach ($outcome in $refundOutcomes) {
+    $null = Wait-Payment $keyC $others[$outcome[0]] 'CAPTURED'
+    $pending[$outcome[0]] = New-Refund $others[$outcome[0]] "refund-$($outcome[0])" 400
+}
+Assert-That 'the rest can be refunded too' (Wait-Refund $rest 'SUCCEEDED') 'SUCCEEDED'
+foreach ($outcome in $refundOutcomes) {
+    Assert-That "$($outcome[0]) ends as expected" (Wait-Refund $pending[$outcome[0]] ($outcome[1] -split ' ')[0]) $outcome[1]
+}
+# Seven captures, 10000 and six of 1000, minus the refunds of 2500, 7500 and three of 400.
+$deadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 250
+    $owed = ((Invoke-Api GET "$ledger/accounts?merchantId=$c" $finance).json.items | Select-Object -First 1).balance
+} until ($owed -eq 4800 -or (Get-Date) -gt $deadline)
+Assert-That 'ledger owes what was captured minus what was refunded' $owed 4800
+Assert-That 'ledger check still passes' (Invoke-Api GET "$ledger/check" $finance).json.passed $true
 
 # --- Suspension ---
 $suspended = Invoke-Api PUT "$merchants/$a/status" $admin @{ status = 'SUSPENDED' }

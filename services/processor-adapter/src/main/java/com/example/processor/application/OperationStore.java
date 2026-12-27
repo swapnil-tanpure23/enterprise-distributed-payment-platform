@@ -1,6 +1,6 @@
 package com.example.processor.application;
 
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.model.OperationStatus;
 import java.time.Duration;
 import java.util.List;
@@ -11,7 +11,7 @@ import java.util.UUID;
 public interface OperationStore {
 
   record NewOperation(
-      Charge charge,
+      Operation operation,
       String provider,
       String correlationId,
       String traceparent,
@@ -24,7 +24,7 @@ public interface OperationStore {
    * @param version identifies this claim
    */
   record Claimed(
-      Charge charge,
+      Operation operation,
       OperationStatus status,
       int attempt,
       long version,
@@ -37,6 +37,7 @@ public interface OperationStore {
   record Finished(
       UUID operationId,
       UUID paymentId,
+      Operation.Type type,
       OperationStatus status,
       String reference,
       String code,

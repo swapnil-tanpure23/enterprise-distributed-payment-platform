@@ -1,7 +1,7 @@
 package com.example.processor.adapter.outbound.provider;
 
 import com.example.processor.config.ProviderProperties;
-import com.example.processor.domain.model.Charge;
+import com.example.processor.domain.model.Operation;
 import com.example.processor.domain.port.PaymentProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -47,20 +47,17 @@ class SimulatorProvider implements PaymentProvider {
   }
 
   @Override
-  public Result submit(Charge charge) {
+  public Result submit(Operation operation) {
     var request =
         http.post()
-            .uri("/v1/charges")
-            .header("Idempotency-Key", charge.idempotencyKey())
+            .uri(path(operation))
+            .header("Idempotency-Key", operation.idempotencyKey())
             .contentType(MediaType.APPLICATION_JSON)
-            .body(
-                Map.of(
-                    "amountMinor", charge.amountMinor(),
-                    "currency", charge.currency(),
-                    "paymentMethodToken", charge.paymentMethodToken()));
+            .body(body(operation));
     return count(
         "submit",
         call(
+            operation,
             request,
             status ->
                 switch (status) {
@@ -71,24 +68,52 @@ class SimulatorProvider implements PaymentProvider {
   }
 
   @Override
-  public Result lookUp(Charge charge) {
-    var request = http.get().uri("/v1/charges/{key}", charge.idempotencyKey());
+  public Result lookUp(Operation operation) {
+    var request = http.get().uri(path(operation) + "/{key}", operation.idempotencyKey());
     Result result =
-        call(request, status -> status == 404 ? new NotFound() : new Ambiguous("HTTP " + status));
-    // An unreachable provider says nothing about the charge being looked up.
+        call(
+            operation,
+            request,
+            status -> status == 404 ? new NotFound() : new Ambiguous("HTTP " + status));
+    // An unreachable provider says nothing about the operation being looked up.
     return count("lookup", result instanceof NotExecuted n ? new Ambiguous(n.code()) : result);
+  }
+
+  private static String path(Operation operation) {
+    return switch (operation.operationType()) {
+      case CHARGE -> "/v1/charges";
+      case REFUND -> "/v1/refunds";
+    };
+  }
+
+  private static Map<String, Object> body(Operation operation) {
+    return switch (operation.operationType()) {
+      case CHARGE ->
+          Map.of(
+              "amountMinor", operation.amountMinor(),
+              "currency", operation.currency(),
+              "paymentMethodToken", operation.paymentMethodToken());
+      case REFUND ->
+          Map.of(
+              "amountMinor", operation.amountMinor(),
+              "currency", operation.currency(),
+              "chargeReference", operation.chargeReference());
+    };
   }
 
   private interface ErrorMeaning {
     Result of(int status);
   }
 
-  private static Result call(RestClient.RequestHeadersSpec<?> request, ErrorMeaning errors) {
+  private static Result call(
+      Operation operation, RestClient.RequestHeadersSpec<?> request, ErrorMeaning errors) {
     try {
       return request.exchange(
           (sent, response) -> {
             int status = response.getStatusCode().value();
-            return status == 200 ? verdict(response.bodyTo(JsonNode.class)) : errors.of(status);
+            return status == 200
+                ? verdict(operation, response.bodyTo(JsonNode.class))
+                : errors.of(status);
           });
     } catch (RestClientException e) {
       return neverSent(e)
@@ -97,17 +122,22 @@ class SimulatorProvider implements PaymentProvider {
     }
   }
 
-  private static Result verdict(JsonNode body) {
+  private static Result verdict(Operation operation, JsonNode body) {
+    String success =
+        switch (operation.operationType()) {
+          case CHARGE -> "CAPTURED";
+          case REFUND -> "REFUNDED";
+        };
     String status = body == null ? "" : body.path("status").asText();
     String reference = body == null ? "" : body.path("reference").asText();
-    if (!status.equals("CAPTURED") && !status.equals("DECLINED")
+    if (!status.equals(success) && !status.equals("DECLINED")
         || reference.isEmpty()
         || reference.length() > 160) {
       return new Ambiguous("Unusable answer");
     }
     String code = body.path("code").asText();
     return new Executed(
-        status.equals("CAPTURED"),
+        status.equals(success),
         reference,
         CODE.matcher(code).matches() ? code : "UNRECOGNIZED_CODE");
   }

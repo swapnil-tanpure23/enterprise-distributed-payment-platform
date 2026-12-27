@@ -1,8 +1,11 @@
 package com.example.payment.adapter.inbound.rest;
 
 import com.example.payment.application.PaymentView;
+import com.example.payment.application.RefundView;
 import com.example.payment.domain.model.CaptureMode;
 import com.example.payment.domain.model.PaymentStatus;
+import com.example.payment.domain.model.RefundReason;
+import com.example.payment.domain.model.RefundStatus;
 import com.example.payment.domain.model.StateTransition;
 import com.example.platform.kernel.CurrencyCode;
 import com.example.platform.kernel.PublicId;
@@ -51,6 +54,8 @@ final class PaymentDtos {
       String failureCode,
       long amount,
       CurrencyCode currency,
+      Long refundedAmount,
+      Long pendingRefundAmount,
       CaptureMode captureMode,
       String description,
       Instant createdAt,
@@ -66,6 +71,8 @@ final class PaymentDtos {
           p.failureCode(),
           p.amount(),
           p.currency(),
+          p.refundedAmount(),
+          p.pendingRefundAmount(),
           p.captureMode(),
           p.description(),
           p.createdAt(),
@@ -87,4 +94,39 @@ final class PaymentDtos {
   }
 
   record TransitionList(List<TransitionResponse> items) {}
+
+  record CreateRefundRequest(
+      @NotNull @Positive @Max(MAX_AMOUNT) Long amount, @NotNull RefundReason reason) {}
+
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  record RefundResponse(
+      String refundId,
+      String paymentId,
+      RefundStatus status,
+      String failureCode,
+      long amount,
+      CurrencyCode currency,
+      RefundReason reason,
+      Instant createdAt,
+      Instant updatedAt,
+      String statusUrl) {
+
+    static RefundResponse from(RefundView r) {
+      String id = PublicId.REFUND.encode(r.id());
+      String payment = PublicId.PAYMENT.encode(r.paymentId());
+      return new RefundResponse(
+          id,
+          payment,
+          r.status(),
+          r.failureCode(),
+          r.amount(),
+          r.currency(),
+          r.reason(),
+          r.createdAt(),
+          r.updatedAt(),
+          "/api/v1/payments/" + payment + "/refunds/" + id);
+    }
+  }
+
+  record RefundList(List<RefundResponse> items) {}
 }

@@ -22,3 +22,7 @@
 | [0018](0018-spring-boot-3-5.md) | Spring Boot 3.5 | Accepted, please confirm |
 | [0019](0019-risk-counts-and-decides-in-one-transaction.md) | Risk counts and decides in one transaction | Accepted |
 | [0020](0020-a-separate-state-for-risk-review.md) | A separate state for risk review | Accepted, please confirm |
+| [0021](0021-refunds-are-separate-from-the-payment.md) | Refunds are separate from the payment | Accepted, please confirm |
+| [0022](0022-notification-service-owns-webhooks.md) | Notification Service owns webhooks | Accepted |
+| [0023](0023-webhook-signatures-and-secrets.md) | Webhook signatures and secrets | Accepted |
+| [0024](0024-webhook-targets-must-be-public.md) | Webhook targets must be public | Accepted |

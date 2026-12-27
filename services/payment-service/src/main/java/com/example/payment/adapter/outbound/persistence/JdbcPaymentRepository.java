@@ -82,12 +82,16 @@ class JdbcPaymentRepository implements PaymentRepository {
                 """
                 UPDATE payments
                 SET status = :status, provider_reference = :providerReference,
-                    failure_code = :failureCode, updated_at = :updatedAt, version = version + 1
+                    failure_code = :failureCode, refunded_minor = :refunded,
+                    refund_pending_minor = :refundPending, updated_at = :updatedAt,
+                    version = version + 1
                 WHERE id = :id AND version = :version
                 """)
             .param("status", payment.status().name())
             .param("providerReference", payment.providerReference())
             .param("failureCode", payment.failureCode())
+            .param("refunded", payment.refunded())
+            .param("refundPending", payment.refundPending())
             .param("updatedAt", payment.updatedAt().atOffset(UTC))
             .param("id", payment.id())
             .param("version", payment.version())
@@ -209,6 +213,8 @@ class JdbcPaymentRepository implements PaymentRepository {
         rs.getString("failure_code"),
         rs.getLong("version"),
         rs.getInt("transition_count"),
+        rs.getLong("refunded_minor"),
+        rs.getLong("refund_pending_minor"),
         rs.getObject("updated_at", OffsetDateTime.class).toInstant());
   }
 
